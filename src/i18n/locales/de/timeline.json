@@ -7,7 +7,7 @@
 		"addTrim": "Trim hinzufügen: entfernt einen Abschnitt des Videos zum aktuellen Zeitpunkt",
 		"addAnnotation": "Text, Pfeil, Bild oder Weichzeichner zum aktuellen Zeitpunkt hinzufügen",
 		"addSpeed": "Tempowechsel zum aktuellen Zeitpunkt hinzufügen",
-		"addCameraFullscreen": "Vollbild-Kamera hinzufügen: zeigt die Kamera im Vollbild zum aktuellen Zeitpunkt"
+		"addCameraFullscreen": "Layout hier ändern"
 	},
 	"hints": {
 		"pressZoom": "Drücke {{key}}, um einen Zoom hinzuzufügen",
@@ -32,6 +32,15 @@
 		"emptyText": "Leerer Text",
 		"cameraFullscreen": "Vollbild-Kamera",
 		"cameraFullscreenItem": "Vollbild-Kamera {{index}}"
+	},
+	"trails": {
+		"zoomIn": "Hineinzoomen: Die Ansicht zoomt bis zum Beginn des Zooms hinein",
+		"zoomOut": "Herauszoomen: Die Ansicht zoomt nach dem Ende des Zooms wieder heraus",
+		"zoomInCut": "Ein Trim entfernt {{seconds}} s des Hineinzoomens. Der Export springt am Schnitt.",
+		"zoomOutCut": "Ein Trim entfernt {{seconds}} s des Herauszoomens. Der Export springt am Schnitt.",
+		"zoomInJunction": "Ein Clip-Übergang entfernt {{seconds}} s des Hineinzoomens. Der Export springt am Übergang.",
+		"zoomOutJunction": "Ein Clip-Übergang entfernt {{seconds}} s des Herauszoomens. Der Export springt am Übergang.",
+		"pan": "Schwenk: Die Ansicht fährt direkt zum nächsten Zoom"
 	},
 	"emptyState": {
 		"noVideo": "Kein Video geladen",
@@ -98,10 +107,34 @@
 		"importFileHint": "Musik oder eine Audiodatei einbinden",
 		"recording": "Aufnahme läuft",
 		"recordingHint": "Sprich zum Video — es läuft, während du aufnimmst",
+		"pause": "Pause",
+		"resume": "Fortsetzen",
+		"paused": "Pausiert",
+		"pausedHint": "Aufnahme und Video sind pausiert. Mit „Fortsetzen“ geht es weiter.",
 		"stop": "Stopp",
 		"micDenied": "Zugriff auf das Mikrofon wurde verweigert",
 		"recordingUnavailable": "Aufnahme ist hier nicht verfügbar",
+		"emptyRecording": "Es wurde kein Ton aufgenommen. Prüfe dein Mikrofon in den Geräteeinstellungen und versuche es erneut.",
 		"saveFailed": "Die Aufnahme konnte nicht gespeichert werden",
 		"importFailed": "Die Audiodatei konnte nicht importiert werden"
+	},
+	"tracks": {
+		"annotation": "Anmerkungsebene {{index}}",
+		"dragHint": "Nach links oder rechts ziehen, um die Zeit zu ändern. Nach oben oder unten ziehen, um die Ebene zu ändern; höhere Ebenen liegen vorne."
+	},
+	"layouts": {
+		"title": "Layouts",
+		"changeHere": "Layout hier ändern",
+		"wholeVideo": "Gesamtes Video",
+		"sharedSettings": "Gemeinsame Kameraeinstellungen",
+		"fromUntil": "Von {{start}} bis {{end}}",
+		"noCamera": "In diesem Abschnitt ist keine Kamera verknüpft.",
+		"removeChange": "Layoutwechsel entfernen",
+		"moveBoundary": "Layoutwechsel verschieben",
+		"picture-in-picture": "Bild im Bild",
+		"dual-frame": "Nebeneinander",
+		"vertical-stack": "Oben / unten",
+		"camera-only": "Nur Kamera",
+		"no-webcam": "Nur Bildschirm"
 	}
 }

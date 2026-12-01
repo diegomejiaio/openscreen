@@ -46,6 +46,10 @@ interface Window {
 				meta: import("../src/native/contracts").CompositorSharedFrameMeta,
 			) => void,
 		) => () => void;
+		reportRecordingOutcome?: (
+			outcome: import("../src/lib/recordingSession").RecordingOutcome,
+		) => Promise<{ success: boolean }>;
+
 		getSources: (opts: Electron.SourcesOptions) => Promise<ProcessedDesktopSource[]>;
 		switchToEditor: () => Promise<void>;
 		switchToHud: () => Promise<void>;
@@ -58,6 +62,15 @@ interface Window {
 		usesSystemSourcePicker?: () => Promise<boolean>;
 		/** Name of the last source picked in Apple's picker, for display only: it is not selected. */
 		getLastPickedSource?: () => Promise<string | null>;
+		prepareCameraPreviewCapture?: () => Promise<number | undefined>;
+		restoreCameraPreviewCapture?: (token: number) => Promise<void>;
+		onCameraPreviewAvailability?: (callback: (available: boolean) => void) => () => void;
+		configureCameraPreview?: (enabled: boolean, visible: boolean) => Promise<void>;
+		sendCameraPreviewFrame?: (jpeg: string, aspectRatio: number) => Promise<void>;
+		resizeCameraPreview?: (width: number) => Promise<void>;
+		hideCameraPreview?: () => Promise<void>;
+		onCameraPreviewFrame?: (callback: (jpeg: string) => void) => () => void;
+		onCameraPreviewHidden?: (callback: () => void) => () => void;
 		openNotes: () => Promise<{
 			opened: boolean;
 			reason?: string;
@@ -88,6 +101,8 @@ interface Window {
 				request: import("../src/native/contracts").AiEditionMcpHostRequest,
 			) => Promise<import("../src/native/contracts").AiEditionMcpHostResponse["result"]>,
 		) => () => void;
+		/** Optional for the same reason. */
+		setAiEditionOpenProject?: (projectId: string | null) => void;
 		requestCameraAccess: () => Promise<{
 			success: boolean;
 			granted: boolean;
@@ -147,7 +162,8 @@ interface Window {
 			recording: boolean,
 			recordingId?: number,
 			cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode,
-		) => Promise<void>;
+			reserveOnly?: boolean,
+		) => Promise<{ success: boolean; error?: string }>;
 		isNativeWindowsCaptureAvailable: () => Promise<{
 			success: boolean;
 			available: boolean;
@@ -189,6 +205,11 @@ interface Window {
 		startNativeMacRecording: (
 			request: import("../src/lib/nativeMacRecording").NativeMacRecordingRequest,
 		) => Promise<import("../src/lib/nativeMacRecording").NativeMacRecordingStartResult>;
+		onNativeMacPresenterOverlayChanged: (
+			callback: (
+				event: import("../src/lib/nativeMacRecording").NativeMacPresenterOverlayEvent,
+			) => void,
+		) => () => void;
 		onNativeMacSystemAudioUnavailable: (callback: () => void) => () => void;
 		pauseNativeMacRecording: () => Promise<{
 			success: boolean;
@@ -227,6 +248,7 @@ interface Window {
 		isNativeLinuxCaptureAvailable: () => Promise<{
 			success: boolean;
 			available: boolean;
+			backend?: "x11" | "pipewire";
 			helperPath?: string;
 			reason?: "unsupported-platform" | "missing-helper" | string;
 			error?: string;
@@ -318,9 +340,11 @@ interface Window {
 			success: boolean;
 			path?: string;
 			// Browser-mode shim only: a blob: URL has no meaningful basename, so
-			// the shim carries the picked File's real name here for the label.
+			// the shim carries the picked File's real name here for the label. A
+			// picked image carries its own name too: `path` is the still made from it.
 			name?: string;
 			canceled?: boolean;
+			message?: string;
 		}>;
 		// Import an external audio file from the timeline toolbar (issue #350).
 		openAudioFilePicker: () => Promise<{
@@ -333,6 +357,17 @@ interface Window {
 		// Persist an in-editor voiceover take (raw MediaRecorder bytes) under the
 		// recordings dir, so it outlives the session like every other asset.
 		saveRecordedVoiceover: (data: ArrayBuffer) => Promise<{
+			success: boolean;
+			path?: string;
+			message?: string;
+			error?: string;
+		}>;
+		// Stage one of the two bundled click-sound samples where the compositor can read it
+		// by path. Only the two names the app ships are accepted, so nothing is sanitised here.
+		stageClickSoundHit: (
+			name: string,
+			data: ArrayBuffer,
+		) => Promise<{
 			success: boolean;
 			path?: string;
 			message?: string;
@@ -416,6 +451,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			storedProjectId?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -433,6 +469,7 @@ interface Window {
 			success: boolean;
 			path?: string;
 			project?: unknown;
+			storedProjectId?: string;
 			message?: string;
 			canceled?: boolean;
 			error?: string;
@@ -453,10 +490,27 @@ interface Window {
 		getAppInfo: () => Promise<{ version: string; canCheckForUpdates: boolean }>;
 		checkForUpdates: () => Promise<void>;
 		showAbout: () => Promise<void>;
+		saveDiagnostics: () => Promise<void>;
 		canCheckForUpdatesNow: () => Promise<boolean>;
+		getUpdateBadge: () => Promise<import("./background-update").UpdateBadge | null>;
+		onUpdateBadgeChanged: (
+			callback: (badge: import("./background-update").UpdateBadge | null) => void,
+		) => () => void;
+		applyUpdate: () => Promise<void>;
 		revealInFolder: (
 			filePath: string,
 		) => Promise<{ success: boolean; error?: string; message?: string }>;
+		/** Whether a take can start: refused, with the message to show, when the recordings folder
+		 *  cannot be reached or its disk is nearly full. */
+		checkRecordingStorage: () => Promise<{ success: true } | { success: false; error: string }>;
+		getRecordingsDir: () => Promise<{ path: string; isDefault: boolean }>;
+		/** Opens the native folder picker; the main process never takes a path from the renderer. */
+		chooseRecordingsDir: () => Promise<
+			{ success: true; path: string } | { success: false; canceled?: boolean; message?: string }
+		>;
+		resetRecordingsDir: () => Promise<
+			{ success: true; path: string } | { success: false; message?: string }
+		>;
 		getShortcuts: () => Promise<Record<string, unknown> | null>;
 		saveShortcuts: (shortcuts: unknown) => Promise<{ success: boolean; error?: string }>;
 		updateGlobalShortcut: (binding: {
@@ -465,6 +519,8 @@ interface Window {
 			shift?: boolean;
 			alt?: boolean;
 		}) => Promise<{ success: boolean }>;
+		/** False where the session grants no global shortcut (GNOME Wayland). */
+		isGlobalShortcutAvailable: () => Promise<boolean>;
 		hudOverlayHide: () => void;
 		hudOverlayClose: () => void;
 		setHudOverlayIgnoreMouseEvents: (ignore: boolean) => void;
@@ -494,7 +550,11 @@ interface Window {
 		showCountdownOverlay: (value: number, runId: number) => Promise<void>;
 		setCountdownOverlayValue: (value: number, runId: number) => Promise<void>;
 		hideCountdownOverlay: (runId: number) => Promise<void>;
-		onCountdownOverlayValue: (callback: (value: number | null) => void) => () => void;
+		onCountdownOverlayValue: (
+			callback: (value: number | null, runId: number) => void,
+		) => () => void;
+		/** The overlay painted a frame without the digit; a Linux hide waits for this. */
+		notifyCountdownOverlayCleared: (runId: number) => void;
 		setMicrophoneExpanded: (expanded: boolean) => void;
 		setHasUnsavedChanges: (hasChanges: boolean) => void;
 		onRequestSaveBeforeClose: (callback: () => Promise<boolean> | boolean) => () => void;
@@ -514,6 +574,16 @@ interface Window {
 		cliProgress: (progress: import("../src/lib/cliContracts").CliProgressEvent) => void;
 		cliLog: (level: "info" | "error", message: string) => void;
 		cliDone: (result: import("../src/lib/cliContracts").CliDoneResult) => Promise<void>;
+		cliExportFileSize: (file: import("../src/lib/cliContracts").CliExportFile) => Promise<number>;
+		/** At most 64 MiB a call; shorter than asked at the end of the file. */
+		cliExportFileRead: (
+			file: import("../src/lib/cliContracts").CliExportFile,
+			offset: number,
+			length: number,
+		) => Promise<ArrayBuffer>;
+		/** Writes into the export's output, which only exists once committed. */
+		cliExportFileWrite: (data: Uint8Array, position: number) => Promise<void>;
+		cliExportFileCommit: () => Promise<void>;
 		onCliStopRecording: (callback: () => void) => () => void;
 		setLocale: (locale: string) => Promise<void>;
 		saveDiagnostic: (payload: {

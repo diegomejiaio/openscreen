@@ -2,13 +2,12 @@
 id: media-library
 title: Media library & clips
 sidebar_position: 5
-description: "Manage sources and clips in OpenScreen: import videos, then trim, crop, split, and reorder clips on one timeline, and set the project output size."
+description: "Manage sources and clips in OpenScreen: import videos, then trim, crop, and reorder clips on one timeline, and set the project output size."
 keywords:
   - media library
   - video clips
   - trim video
   - crop video
-  - split clips
   - timeline
 ---
 
@@ -36,7 +35,7 @@ The bottom row of the timeline is the clip strip. Each clip shows its own wavefo
 - **Drag to reorder.** The regions on top follow their clip — a zoom you placed on a clip stays on that clip when it moves.
 - **Double-click** (or the pencil on a clip) opens **Edit clip**: in/out points with a scrubbable range, and a crop rectangle with draggable handles, numeric X/Y/W/H, and ratio presets. Crop is per clip.
 - **Delete clip** removes it from the timeline; the source stays in the media library.
-- **Drop a source onto an existing clip** and OpenScreen asks where it goes: **Add before**, **Add after**, or **Split here and insert** — which cuts the target clip at the drop point and drops the new source in between.
+- **Drop a video source onto the clip row** to add it at the end of the timeline, then drag it where it belongs.
 
 Clips are always contiguous — no gaps, no overlaps. Removing or reordering one closes the ruler up behind it.
 
@@ -52,3 +51,5 @@ The **Format** control in the **Composition** facet sets the shape of the frame;
 - **Import media** — opens the file picker.
 
 **Open project** lists your recent `.openscreen` files with a search box, keyboard navigation, and a **Browse files…** escape hatch. You can also drop a `.openscreen` file onto the empty editor.
+
+The trash icon on a project's row deletes the project after a confirm. Its recordings are kept unless you switch on **Also move its recordings to the Trash** (**Recycle Bin** on Windows): that sends the takes in OpenScreen's recordings folder to the system Trash, except any that another project still uses, which the row names. If the Trash refuses, as it can on some Linux setups and drives, OpenScreen asks before deleting them permanently.

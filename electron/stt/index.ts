@@ -1,5 +1,5 @@
 import path from "node:path";
-import { app, type IpcMain } from "electron";
+import { app, type IpcMain, net } from "electron";
 import { planChunks } from "./chunking";
 import { extractMono16kPcm } from "./extractAudio";
 import {
@@ -53,11 +53,20 @@ import { WhisperServerManager } from "./whisperServer";
  * worth revisiting only if a much smaller model ever becomes the default.
  */
 
-/** The renderer always sends mono 16 kHz (see `extractMono16kFromVideoUrl`). */
+/** What `extractMono16kPcm` decodes to (see `extractAudio.ts`). */
 const SAMPLE_RATE = 16_000;
 
 /** Attempts per chunk before the whole transcription fails. */
 const CHUNK_ATTEMPTS = 3;
+
+/**
+ * Model and aligner downloads go through Chromium's network stack rather than Node's
+ * global `fetch`, which ignores the system proxy: where huggingface.co is only reachable
+ * through one (mainland China, many corporate networks), the download failed with a bare
+ * "fetch failed" while the same URL opened in a browser (#1330).
+ */
+const fetchThroughChromium: typeof fetch = (input, init) =>
+	net.fetch(input instanceof URL ? input.href : input, init);
 
 /**
  * `AbortError` by name so the renderer's `isAbortError` recognizes it as "the
@@ -150,7 +159,12 @@ export class SttManager {
 		const controller = new AbortController();
 		this.alignerDownloads.set(language, controller);
 		console.info(`[stt] downloading the "${language}" word aligner in the background`);
-		ensureAligner({ baseDir: this.getModelsDir(), language, signal: controller.signal })
+		ensureAligner({
+			baseDir: this.getModelsDir(),
+			language,
+			signal: controller.signal,
+			fetcher: fetchThroughChromium,
+		})
 			.then((file) => {
 				if (file) this.alignersReady.set(language, file);
 				console.info(`[stt] "${language}" word aligner ready`);
@@ -243,6 +257,7 @@ export class SttManager {
 		this.emit({ phase: "model", model: "whisper", downloadedBytes: 0, totalBytes: 0 });
 		await ensureModels({
 			baseDir: modelsDir,
+			fetcher: fetchThroughChromium,
 			onProgress: (event) => {
 				this.emit({
 					phase: "model",
@@ -291,12 +306,18 @@ export class SttManager {
 	private async transcribeChunk(
 		samples: Float32Array,
 		language: string | undefined,
+		prompt: string | undefined,
 	): Promise<Awaited<ReturnType<WhisperServerManager["transcribe"]>>> {
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= CHUNK_ATTEMPTS; attempt++) {
 			if (this.shuttingDown) throw cancelledError();
 			try {
-				return await this.server.transcribe({ samples, language, alignerFor: this.alignerFor });
+				return await this.server.transcribe({
+					samples,
+					language,
+					prompt,
+					alignerFor: this.alignerFor,
+				});
 			} catch (error) {
 				lastError = error;
 				if (this.shuttingDown) throw cancelledError();
@@ -387,6 +408,7 @@ export class SttManager {
 			const result = await this.transcribeChunk(
 				samples.subarray(chunk.startSample, chunk.endSample),
 				language,
+				req.prompt,
 			).catch((error) => {
 				if (error instanceof Error && error.name === "AbortError") throw error;
 				// Say where it died. Without this the user gets "Transcription
@@ -435,8 +457,8 @@ export class SttManager {
 				untimedChunks++;
 			}
 			const runRtf = audioSec > 0 ? elapsedSec / audioSec : undefined;
-			// Through `console.*` on purpose: that is what the main-process ring
-			// buffer wraps (electron/diagnostics/main-log-buffer.ts), so these lines
+			// Through `console.*` on purpose: that is what the main-process log file
+			// wraps (electron/diagnostics/main-log-file.ts), so these lines
 			// reach "Save Diagnostics". The helper's own stderr is forwarded with
 			// `process.stderr.write` in whisperServer.ts and never lands there.
 			console.info(

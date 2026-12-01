@@ -1,26 +1,34 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, screen } from "electron";
+import { cameraPreviewBounds, resizedCameraPreviewBounds } from "../src/lib/cameraPreview";
 import { PRODUCT_NAME } from "./about";
 import {
-	clampRectToWorkArea,
+	fitEditorRect,
 	loadEditorWindowState,
 	resolveEditorCreation,
 	saveEditorWindowState,
 	shouldTrackEditorWindow,
+	WAYLAND_MAXIMIZE_SETTLE_MS,
 } from "./editorWindowState";
 import {
 	clampHudBoundsToWorkArea,
 	HUD_WINDOW_MIN,
 	type HudContentRect,
+	hudBarAnchor,
 	hudContentScreenRect,
 	hudDragDestination,
 	hudResizeBounds,
+	NOTES_WINDOW_MIN_HEIGHT,
+	notesWindowHeight,
 	parseHudContentRect,
 	sameRect,
 } from "./hudWindowBounds";
+import { keepAlwaysOnTop, reassertAlwaysOnTop } from "./keepOnTop";
 import { followAcrossSpaces } from "./macSpaces";
 import { markSheetless } from "./messageBox";
+import { shrinkOncePlaced, topEdgeOpeningHeight } from "./notesPlacement";
+import { usesWaylandBackend } from "./wayland";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,8 +47,8 @@ const HEADLESS = process.env["HEADLESS"] === "true";
 // while it is set WILL contain the HUD.
 const CONTENT_PROTECTION_DISABLED = process.env["OPENSCREEN_DISABLE_CONTENT_PROTECTION"] === "1";
 
-// Forces protection back on where it is auto-disabled below, so the macOS
-// regression can be re-tested against a future Electron without editing code.
+// Forces protection back on where it is auto-disabled below, so the macOS and
+// Windows regressions can be re-tested against a future Electron without editing code.
 const CONTENT_PROTECTION_FORCED = process.env["OPENSCREEN_FORCE_CONTENT_PROTECTION"] === "1";
 
 /**
@@ -79,7 +87,35 @@ const CONTENT_PROTECTION_BREAKS_DISPLAY = (() => {
 	return Number.isFinite(macOSMajor) && macOSMajor >= 26;
 })();
 
-function applyContentProtection(win: BrowserWindow, label: string) {
+/**
+ * Windows before 11 22H2 never lets the click-through HUD take a click again once
+ * it is content-protected (#1105).
+ *
+ * On those builds Electron makes a protected window WS_EX_LAYERED before setting
+ * its display affinity, because WDA_EXCLUDEFROMCAPTURE alone does not keep it out
+ * of captures there (electron/electron#47834, worked around in #47856). The style
+ * is latched: `UpdateAllowScreenshots` in electron_desktop_window_tree_host_win.cc
+ * calls `SetLayered()`, and every later `setIgnoreMouseEvents(false)` puts
+ * WS_EX_LAYERED back because `layered_` is set. The "hud-overlay-cursor" poll still
+ * toggles input as it should, and Windows passes every click to the desktop
+ * underneath. Confirmed on Windows 10 22H2 (19045) / Electron 41.2.1: clickable
+ * with OPENSCREEN_DISABLE_CONTENT_PROTECTION=1, never without.
+ *
+ * Same threshold as Electron's `base::win::GetVersion() < WIN11_22H2`, read from the
+ * same place: on Windows getSystemVersion() is Chromium's OSInfo version number
+ * ("10.0.19045"), the one GetVersion() maps, and 22H2 starts at build 22621.
+ *
+ * Only for the HUD, the transparent click-through window. The Notes window is
+ * opaque and never click-through, nothing says it is affected, and dropping its
+ * protection would put the user's notes in recordings on no evidence.
+ */
+const CONTENT_PROTECTION_BREAKS_CLICK_THROUGH = (() => {
+	if (process.platform !== "win32") return false;
+	const build = Number.parseInt(process.getSystemVersion().split(".")[2] ?? "", 10);
+	return Number.isFinite(build) && build < 22621;
+})();
+
+function applyContentProtection(win: BrowserWindow, label: string, { clickThrough = false } = {}) {
 	if (CONTENT_PROTECTION_DISABLED) {
 		console.warn(
 			`[content-protection] OFF for the ${label} window ` +
@@ -97,6 +133,15 @@ function applyContentProtection(win: BrowserWindow, label: string) {
 		);
 		return;
 	}
+	if (clickThrough && CONTENT_PROTECTION_BREAKS_CLICK_THROUGH && !CONTENT_PROTECTION_FORCED) {
+		console.warn(
+			`[content-protection] OFF for the ${label} window — Windows ` +
+				`${process.getSystemVersion()} (before 11 22H2) never lets a content-protected ` +
+				"click-through window take a click. It will therefore appear in screen captures, " +
+				"including recordings. Set OPENSCREEN_FORCE_CONTENT_PROTECTION=1 to re-test.",
+		);
+		return;
+	}
 	win.setContentProtection(true);
 }
 
@@ -108,6 +153,38 @@ const ASSET_BASE_DIR = process.defaultApp
 export const ASSET_BASE_URL_ARG = `--asset-base-url=${pathToFileURL(`${ASSET_BASE_DIR}${path.sep}`).toString()}`;
 
 let hudOverlayWindow: BrowserWindow | null = null;
+
+// The HUD's size in DIP, as last given: at creation, then by "hud-overlay-set-size".
+// Every move re-applies this size, never one read back from the window, because the
+// read-back drifts: on Windows, getBounds() converts the physical rect to DIP by
+// enclosing it (rounding outwards) and setBounds() converts back the same way, so under
+// fractional scaling each read-modify-write grows the window by a pixel or two. At 125 %
+// a drag grew it on every step, sliding the bar off the pointer and under the taskbar
+// (#1004). setPosition() is no way out: Electron implements it as setBounds() with the
+// size from getBounds().
+let hudWindowSize = { width: 0, height: 0 };
+
+/** The HUD's position, with its own size instead of the drifting read-back. */
+function hudBounds(win: BrowserWindow): Electron.Rectangle {
+	const [x, y] = win.getPosition();
+	return { x, y, ...hudWindowSize };
+}
+
+/**
+ * Applies size and position to a window created with `resizable: false` (the HUD, the camera
+ * preview). On Linux that flag is published to the window manager as fixed min/max hints,
+ * and Mutter then ignores the programmatic size change, so the hints are lifted around the
+ * call.
+ */
+function setUnresizableWindowBounds(win: BrowserWindow, next: Electron.Rectangle) {
+	if (process.platform === "linux") {
+		win.setResizable(true);
+		win.setBounds(next, false);
+		win.setResizable(false);
+	} else {
+		win.setBounds(next, false);
+	}
+}
 
 // Origin the current drag gesture started from. The renderer sends the pointer's
 // *total* travel since pointerdown rather than per-frame deltas, so every move is
@@ -121,6 +198,16 @@ let hudDragOrigin: { x: number; y: number } | null = null;
 // reserve that may overhang any edge (see hudWindowBounds.ts). Null until the
 // renderer's first measurement.
 let hudContentRect: HudContentRect | null = null;
+// The same rect on every platform, Linux included, where positioning ignores it: Notes is
+// sized from it on Wayland (createNotesWindow).
+let hudStackRect: HudContentRect | null = null;
+
+// Where the user left the bar: its bottom-centre on screen, set by a drag and by the first
+// resize. A re-clamp places the bar from here, never from where the window was last pushed:
+// a popover opening near the top of the screen pushes the window down so the popover fits,
+// and starting from the pushed window left the bar there once the popover closed, a little
+// further down with each popover (#1136). Null until the first resize.
+let hudBarHome: { x: number; y: number } | null = null;
 
 // Linux never makes the HUD click-through (setHudMouseEventsEnabled in LaunchWindow), so
 // an overhanging reserve would swallow clicks on the panels and docks under it. There the
@@ -140,10 +227,21 @@ function reclampHud() {
 	const win = hudOverlayWindow;
 	if (!win || win.isDestroyed() || win.isMinimized() || hudDragOrigin) return;
 
-	const bounds = win.getBounds();
-	const next = clampHudBoundsToWorkArea(bounds, hudContentRect, hudWorkAreaFor(bounds));
+	const bounds = hudBounds(win);
+	const workArea = hudWorkAreaFor(bounds);
+	const next = hudBarHome
+		? hudResizeBounds({
+				bounds,
+				previousContent: hudContentRect,
+				anchor: hudBarHome,
+				width: bounds.width,
+				height: bounds.height,
+				nextContent: hudContentRect,
+				workArea,
+			})
+		: clampHudBoundsToWorkArea(bounds, hudContentRect, workArea);
 	if (!sameRect(next, bounds)) {
-		win.setBounds(next, false);
+		setUnresizableWindowBounds(win, next);
 	}
 }
 
@@ -162,9 +260,24 @@ function watchHudWorkAreaChanges() {
 	screen.on("display-removed", reclampHud);
 }
 
+// Linux hides the bar instead of minimizing it, because a Wayland client cannot bring a
+// minimized window back. xdg-shell has set_minimized and no request to undo it, and
+// Chromium's Wayland Show() returns early on a toplevel that still exists, so the tray's
+// restore() and show() did nothing; focus() then asked for activation without a fresh token,
+// which GNOME turns into an "is ready" notification while the bar stays minimized. hide()
+// destroys the toplevel and show() maps a new one, which every compositor displays. The cost
+// is the position: the compositor places the new toplevel itself. X11 takes the same path:
+// there `skipTaskbar` already left a minimized HUD no taskbar entry, so the tray was its only
+// way back anyway.
+const HUD_HIDES_INSTEAD_OF_MINIMIZING = process.platform === "linux";
+
 ipcMain.on("hud-overlay-hide", () => {
 	if (hudOverlayWindow && !hudOverlayWindow.isDestroyed()) {
-		hudOverlayWindow.minimize();
+		if (HUD_HIDES_INSTEAD_OF_MINIMIZING) {
+			hudOverlayWindow.hide();
+		} else {
+			hudOverlayWindow.minimize();
+		}
 	}
 });
 
@@ -228,6 +341,9 @@ ipcMain.on("hud-overlay-ignore-mouse-events", (_event, ignore: boolean) => {
 	// No `forward`: the poll above replaces it, and leaving it on would keep the app
 	// depending on a hook it cannot check for a transition it no longer needs.
 	hudOverlayWindow.setIgnoreMouseEvents(ignore);
+	// The pointer crossing the bar is the one thing that follows every popover and dialog
+	// closing, whatever took the HUD's topmost bit with it (see keepOnTop.ts).
+	reassertAlwaysOnTop(hudOverlayWindow);
 
 	if (!ignore) {
 		// Input is live again; the document's own pointer events are cheaper and
@@ -248,9 +364,10 @@ ipcMain.on("hud-overlay-drag-start", () => {
 	// Under Wayland this origin is a lie: Electron documents getPosition() as returning
 	// [0, 0] there, because the protocol prohibits a client from introspecting or
 	// setting its own global coordinates. The origin+delta scheme below therefore
-	// resolves against 0 rather than the window's real position, and setPosition() is
-	// itself a no-op — so dragging cannot work on Wayland by this route at all. The
-	// finiteness check only keeps a garbage origin from reaching a native setter.
+	// resolves against 0 rather than the window's real position, and the position
+	// setBounds() asks for is ignored — so dragging cannot work on Wayland by this
+	// route at all. The finiteness check only keeps a garbage origin from reaching a
+	// native setter.
 	const [x, y] = hudOverlayWindow.getPosition();
 	hudDragOrigin = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 });
@@ -273,14 +390,15 @@ ipcMain.on("hud-overlay-drag-to", (_event, deltaX: number, deltaY: number) => {
 	// the bar is transparent reserve (see hudWindowBounds.ts), and clamping the
 	// window instead would hand the bar the reserve's width and ~600px of height as
 	// a margin it can never cross — the "stuck at the bottom of the screen" trap.
-	const bounds = hudOverlayWindow.getBounds();
+	const bounds = hudBounds(hudOverlayWindow);
 	const destination = hudDragDestination({ bounds, origin: hudDragOrigin, deltaX, deltaY });
 
 	const next = clampHudBoundsToWorkArea(destination, hudContentRect, hudWorkAreaFor(destination));
 
-	// Position only: a per-frame setBounds round-trips the size through DIP rounding,
-	// which can creep it a pixel at a time under fractional scaling.
-	hudOverlayWindow.setPosition(next.x, next.y, false);
+	// setBounds with the HUD's own size, not setPosition, which re-applies the size read
+	// back from the window and grows it every frame under fractional scaling.
+	hudOverlayWindow.setBounds(next, false);
+	hudBarHome = hudBarAnchor(next, hudContentRect);
 });
 
 ipcMain.on("hud-overlay-drag-end", () => {
@@ -301,11 +419,15 @@ ipcMain.on("hud-overlay-drag-end", () => {
 // snaps anyway — tweening the window across 10 frames just meant 10 frames of the
 // bar sitting at an offset that didn't match the content it was drawn with.
 ipcMain.on("hud-overlay-set-size", (_event, width: number, height: number, content: unknown) => {
+	// An empty size is refused too: it would be stored as the HUD's own size and re-applied by
+	// every later move.
 	if (
 		!hudOverlayWindow ||
 		hudOverlayWindow.isDestroyed() ||
 		!Number.isFinite(width) ||
-		!Number.isFinite(height)
+		!Number.isFinite(height) ||
+		width <= 0 ||
+		height <= 0
 	) {
 		return;
 	}
@@ -317,11 +439,15 @@ ipcMain.on("hud-overlay-set-size", (_event, width: number, height: number, conte
 		return;
 	}
 
-	const bounds = hudOverlayWindow.getBounds();
-	const nextContent = HUD_CLAMPS_CONTENT ? parseHudContentRect(content) : null;
+	const bounds = hudBounds(hudOverlayWindow);
+	const parsed = parseHudContentRect(content);
+	hudStackRect = parsed ?? hudStackRect;
+	const nextContent = HUD_CLAMPS_CONTENT ? parsed : null;
+	hudBarHome ??= hudBarAnchor(bounds, hudContentRect);
 	const next = hudResizeBounds({
 		bounds,
 		previousContent: hudContentRect,
+		anchor: hudBarHome,
 		width,
 		height,
 		nextContent,
@@ -332,19 +458,24 @@ ipcMain.on("hud-overlay-set-size", (_event, width: number, height: number, conte
 	if (nextContent) {
 		hudContentRect = nextContent;
 	}
+	hudWindowSize = { width: next.width, height: next.height };
 
 	if (!sameRect(next, bounds)) {
-		hudOverlayWindow.setBounds(next, false);
+		setUnresizableWindowBounds(hudOverlayWindow, next);
 	}
+	reassertAlwaysOnTop(hudOverlayWindow);
 });
 
 // The visible stack changed without a resize: the bar grew into its reserve, or a
 // popover or notice opened above it. Re-clamp so none of it is left off screen.
 ipcMain.on("hud-overlay-content", (_event, content: unknown) => {
-	const nextContent = HUD_CLAMPS_CONTENT ? parseHudContentRect(content) : null;
+	const parsed = parseHudContentRect(content);
+	hudStackRect = parsed ?? hudStackRect;
+	const nextContent = HUD_CLAMPS_CONTENT ? parsed : null;
 	if (!nextContent) return;
 	hudContentRect = nextContent;
 	reclampHud();
+	if (hudOverlayWindow) reassertAlwaysOnTop(hudOverlayWindow);
 });
 
 /**
@@ -355,11 +486,16 @@ export function createHudOverlayWindow(): BrowserWindow {
 	const primaryDisplay = screen.getPrimaryDisplay();
 	const { workArea } = primaryDisplay;
 
-	// Close to what the renderer asks for on its very first measurement (bar plus
-	// the reserved space above it), so the HUD doesn't visibly resize itself the
-	// instant it becomes visible. See src/components/launch/hudGeometry.ts.
-	const windowWidth = 820;
-	const windowHeight = 560;
+	// Close to what the renderer asks for on its very first measurement, so the HUD
+	// doesn't visibly resize itself the instant it becomes visible. Windows and macOS
+	// ask for the bar plus the reserved space above it; Linux hugs the bar (the HUD
+	// is not click-through there, so a reserve would swallow desktop clicks until the
+	// first measurement). See src/components/launch/hudGeometry.ts.
+	// Wayland is the exception: the HUD cannot move its window there, so it keeps the reserve.
+	const isLinux = process.platform === "linux";
+	const wayland = usesWaylandBackend(process.platform, app.commandLine, process.env);
+	const windowWidth = isLinux ? 600 : 820;
+	const windowHeight = isLinux && !wayland ? 190 : 560;
 
 	const x = Math.floor(workArea.x + (workArea.width - windowWidth) / 2);
 	const y = Math.floor(workArea.y + workArea.height - windowHeight - 5);
@@ -409,16 +545,17 @@ export function createHudOverlayWindow(): BrowserWindow {
 	// ghost. See the "hud-overlay-cursor" poll above for the way back out.
 
 	// Keep the recording controls out of the recording (see applyContentProtection).
-	applyContentProtection(win, "HUD");
+	applyContentProtection(win, "HUD", { clickThrough: true });
 
 	// Follow the user across macOS Spaces, else the HUD stays pinned to the Space
 	// it was first opened on.
 	followAcrossSpaces(win);
+	keepAlwaysOnTop(win);
 
 	// Show only once painted to avoid the black rectangle flash when a transparent
 	// window is shown before its first paint.
 	win.once("ready-to-show", () => {
-		applyContentProtection(win, "HUD");
+		applyContentProtection(win, "HUD", { clickThrough: true });
 		if (!HEADLESS) win.show();
 	});
 
@@ -427,6 +564,7 @@ export function createHudOverlayWindow(): BrowserWindow {
 	});
 
 	hudOverlayWindow = win;
+	hudWindowSize = { width: windowWidth, height: windowHeight };
 	watchHudWorkAreaChanges();
 	// Display changes while minimized were skipped; catch up on the way back.
 	win.on("restore", reclampHud);
@@ -437,16 +575,18 @@ export function createHudOverlayWindow(): BrowserWindow {
 			hudDragOrigin = null;
 			// The next HUD is a new window: a rect measured in this one would misplace it.
 			hudContentRect = null;
+			hudStackRect = null;
+			hudBarHome = null;
 			stopHudCursorPoll();
 		}
 	});
 
+	const query: Record<string, string> = { windowType: "hud-overlay" };
+	if (wayland) query.hudWayland = "1";
 	if (VITE_DEV_SERVER_URL) {
-		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=hud-overlay");
+		win.loadURL(`${VITE_DEV_SERVER_URL}?${new URLSearchParams(query)}`);
 	} else {
-		win.loadFile(path.join(RENDERER_DIST, "index.html"), {
-			query: { windowType: "hud-overlay" },
-		});
+		win.loadFile(path.join(RENDERER_DIST, "index.html"), { query });
 	}
 
 	markSheetless(win);
@@ -464,15 +604,20 @@ export function createHudOverlayWindow(): BrowserWindow {
  */
 export function createEditorWindow(query: Record<string, string> = {}): BrowserWindow {
 	const isMac = process.platform === "darwin";
+	const wayland = usesWaylandBackend(process.platform, app.commandLine, process.env);
 	const persist = shouldTrackEditorWindow(query);
 	const loaded = persist ? loadEditorWindowState(app.getPath("userData")) : null;
 	const saved = loaded
 		? {
-				...clampRectToWorkArea(loaded, screen.getDisplayMatching(loaded).workArea),
+				...fitEditorRect(loaded, screen.getDisplayMatching(loaded).workArea, wayland),
 				maximized: loaded.maximized,
 			}
 		: null;
-	const creation = resolveEditorCreation({ isBench: query.windowType === "bench", saved });
+	const creation = resolveEditorCreation({
+		isBench: query.windowType === "bench",
+		saved,
+		wayland,
+	});
 
 	const win = new BrowserWindow({
 		...creation.bounds,
@@ -513,17 +658,52 @@ export function createEditorWindow(query: Record<string, string> = {}): BrowserW
 		},
 	});
 
-	if (creation.maximize) win.maximize();
+	const inNormalState = () => !win.isMaximized() && !win.isMinimized() && !win.isFullScreen();
+	// Under Wayland, Electron 41's getNormalBounds() is wrong while the window is maximized: it
+	// takes the restored widget bounds, which carry the client-side shadow, and subtracts the
+	// *maximized* frame insets (none) instead of the restored ones. Each close while maximized
+	// so wrote the normal rect back 30×41 px larger and 15×10 px up-left — on GNOME 46,
+	// {271,0,1410,1080} came back as {256,-10,1440,1121}. getBounds() read in the normal state
+	// is exact, so the last such reading is what gets saved there. The window is still in its
+	// normal state here, before any maximize.
+	let lastNormalBounds = win.getBounds();
+	const trackNormalBounds = () => {
+		if (!win.isDestroyed() && inNormalState()) lastNormalBounds = win.getBounds();
+	};
+
+	// Under Wayland the maximize waits until the compositor has mapped and focused the window,
+	// or it sticks (WAYLAND_MAXIMIZE_SETTLE_MS). Until then the window still counts as
+	// maximized for the saved state, so closing it early does not forget the choice.
+	let maximizePending = creation.maximize && creation.deferMaximize;
+	if (maximizePending) {
+		win.once("maximize", () => {
+			maximizePending = false;
+		});
+		win.once("focus", () => {
+			setTimeout(() => {
+				if (!maximizePending || win.isDestroyed()) return;
+				maximizePending = false;
+				if (inNormalState()) win.maximize();
+			}, WAYLAND_MAXIMIZE_SETTLE_MS);
+		});
+	} else if (creation.maximize) {
+		win.maximize();
+	}
+
 	if (creation.persist) {
+		// `resized` and `moved` never fire on Linux; `resize` does, mid-drag included.
+		if (wayland) win.on("resize", trackNormalBounds);
 		const persistState = () => {
 			if (win.isDestroyed()) return;
-			const bounds = win.getNormalBounds();
+			if (wayland) trackNormalBounds();
+			const rect = wayland ? lastNormalBounds : win.getNormalBounds();
+			const bounds = fitEditorRect(rect, screen.getDisplayMatching(rect).workArea, wayland);
 			saveEditorWindowState(app.getPath("userData"), {
 				x: bounds.x,
 				y: bounds.y,
 				width: bounds.width,
 				height: bounds.height,
-				maximized: win.isMaximized(),
+				maximized: win.isMaximized() || maximizePending,
 			});
 		};
 		win.on("moved", persistState);
@@ -602,6 +782,11 @@ export function createSourceSelectorWindow(): BrowserWindow {
 	// Follow the user across macOS Spaces so the selector appears on the active
 	// desktop regardless of where the HUD was opened.
 	followAcrossSpaces(win);
+	keepAlwaysOnTop(win);
+	// The picker may close with another app in front, which gives the HUD no event of its own.
+	win.on("closed", () => {
+		if (hudOverlayWindow) reassertAlwaysOnTop(hudOverlayWindow);
+	});
 
 	if (VITE_DEV_SERVER_URL) {
 		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=source-selector");
@@ -654,6 +839,7 @@ export function createCountdownOverlayWindow(): BrowserWindow {
 	win.setIgnoreMouseEvents(true);
 
 	followAcrossSpaces(win);
+	keepAlwaysOnTop(win);
 
 	if (VITE_DEV_SERVER_URL) {
 		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=countdown-overlay");
@@ -708,15 +894,112 @@ export function createPermissionsWindow(): BrowserWindow {
 	return win;
 }
 
+let cameraPreviewWindow: BrowserWindow | null = null;
+
+export function getCameraPreviewWindow(): BrowserWindow | null {
+	return cameraPreviewWindow && !cameraPreviewWindow.isDestroyed() ? cameraPreviewWindow : null;
+}
+
+/** The camera stream belongs to the HUD; this window only displays preview frames. */
+export function createCameraPreviewWindow(): BrowserWindow {
+	const initialBounds = () => {
+		const bar =
+			hudOverlayWindow && !hudOverlayWindow.isDestroyed() && hudContentRect
+				? hudContentScreenRect(hudOverlayWindow.getBounds(), hudContentRect)
+				: undefined;
+		const workArea = bar
+			? screen.getDisplayMatching(bar).workArea
+			: screen.getPrimaryDisplay().workArea;
+		return cameraPreviewBounds(workArea, bar);
+	};
+	const win = new BrowserWindow({
+		...initialBounds(),
+		title: "OpenScreen - Camera Preview",
+		hasShadow: false,
+		frame: false,
+		transparent: true,
+		backgroundColor: "#00000000",
+		resizable: false,
+		maximizable: false,
+		minimizable: false,
+		alwaysOnTop: true,
+		skipTaskbar: true,
+		show: false,
+		webPreferences: {
+			preload: path.join(__dirname, "preload.mjs"),
+			additionalArguments: [ASSET_BASE_URL_ARG],
+			nodeIntegration: false,
+			contextIsolation: true,
+			backgroundThrottling: false,
+		},
+	});
+	win.once("ready-to-show", () => win.setBounds(initialBounds()));
+	applyContentProtection(win, "Camera Preview");
+	keepAlwaysOnTop(win);
+	followAcrossSpaces(win);
+	cameraPreviewWindow = win;
+	win.on("closed", () => {
+		if (cameraPreviewWindow === win) cameraPreviewWindow = null;
+	});
+	if (VITE_DEV_SERVER_URL) {
+		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=camera-preview");
+	} else {
+		win.loadFile(path.join(RENDERER_DIST, "index.html"), {
+			query: { windowType: "camera-preview" },
+		});
+	}
+	return win;
+}
+
+export function resizeCameraPreviewWindow(
+	win: BrowserWindow,
+	width: number,
+	aspectRatio: number,
+): void {
+	const bounds = win.getBounds();
+	setUnresizableWindowBounds(
+		win,
+		resizedCameraPreviewBounds(
+			bounds,
+			screen.getDisplayMatching(bounds).workArea,
+			width,
+			aspectRatio,
+		),
+	);
+}
+
+/**
+ * Hides the camera preview without unmapping it: 1×1, where its margins leave nothing to draw.
+ * For Wayland, where an unmapped preview is placed anew when it comes back (see
+ * CameraPreviewController); resizeCameraPreviewWindow brings it back to size.
+ */
+export function parkCameraPreviewWindow(win: BrowserWindow): void {
+	setUnresizableWindowBounds(win, { ...win.getBounds(), width: 1, height: 1 });
+}
+
 // Frameless Notes Window for taking notes during a recording.
 export function createNotesWindow(): BrowserWindow {
+	const wayland = usesWaylandBackend(process.platform, app.commandLine, process.env);
+	// Read again when the Wayland window shrinks: the HUD may report a new stack top meanwhile.
+	const notesSize = () => {
+		const height = notesWindowHeight(wayland, hudStackRect?.y ?? null);
+		return {
+			size: { width: 400, height },
+			min: { width: 360, height: Math.min(NOTES_WINDOW_MIN_HEIGHT, height) },
+			max: { width: 640, height: 720 },
+		};
+	};
+	const { size, min, max } = notesSize();
 	const win = new BrowserWindow({
-		width: 400,
-		height: 540,
-		minWidth: 360,
-		minHeight: 400,
-		maxWidth: 640,
-		maxHeight: 720,
+		width: size.width,
+		// On Wayland it opens taller than the screen, so mutter can only put it at the top edge,
+		// clear of the HUD bar, and shrinks once placed (notesPlacement.ts).
+		height: wayland
+			? topEdgeOpeningHeight(screen.getAllDisplays().map((d) => d.bounds.height))
+			: size.height,
+		minWidth: min.width,
+		minHeight: min.height,
+		...(wayland ? {} : { maxWidth: max.width, maxHeight: max.height }),
 		title: `${PRODUCT_NAME} - Notes`,
 		backgroundColor: "#09090b",
 		resizable: true,
@@ -736,11 +1019,13 @@ export function createNotesWindow(): BrowserWindow {
 	if (process.platform !== "darwin") {
 		win.setAutoHideMenuBar(true);
 	}
+	keepAlwaysOnTop(win);
 
 	applyContentProtection(win, "Notes");
 	win.once("ready-to-show", () => {
 		applyContentProtection(win, "Notes");
 		win.show();
+		if (wayland) shrinkOncePlaced(win, notesSize);
 	});
 
 	if (VITE_DEV_SERVER_URL) {
@@ -751,5 +1036,32 @@ export function createNotesWindow(): BrowserWindow {
 		});
 	}
 
+	return win;
+}
+
+/** A hidden window running one of the CLI runners (src/cli/): `openscreen <command>`, or a
+ *  media tool of an MCP server. */
+export function createRunnerWindow(windowType: string): BrowserWindow {
+	const win = new BrowserWindow({
+		width: 1280,
+		height: 720,
+		show: false,
+		webPreferences: {
+			preload: path.join(__dirname, "preload.mjs"),
+			additionalArguments: [ASSET_BASE_URL_ARG],
+			nodeIntegration: false,
+			contextIsolation: true,
+			// Same relaxation as the editor window: exporters load recording media
+			// via file:// URLs.
+			webSecurity: false,
+			backgroundThrottling: false,
+		},
+	});
+
+	if (VITE_DEV_SERVER_URL) {
+		win.loadURL(`${VITE_DEV_SERVER_URL}?windowType=${windowType}`);
+	} else {
+		win.loadFile(path.join(RENDERER_DIST, "index.html"), { query: { windowType } });
+	}
 	return win;
 }

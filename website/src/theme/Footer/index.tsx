@@ -60,6 +60,9 @@ export default function Footer(): ReactNode {
 							<LocaleLink to="/features/captions/">
 								<Translate id="footer.product.captions">Local captions</Translate>
 							</LocaleLink>
+							<LocaleLink to="/features/edit-video-with-claude/">
+								<Translate id="footer.product.claude">Edit with Claude</Translate>
+							</LocaleLink>
 						</div>
 					</div>
 
@@ -112,8 +115,10 @@ export default function Footer(): ReactNode {
 							<Translate id="footer.project.title">Project</Translate>
 						</div>
 						<div className={styles.colLinks}>
-							<Link href="https://github.com/getopenscreen/openscreen">GitHub</Link>
-							<Link href="https://github.com/getopenscreen/openscreen/releases">
+							<Link rel="noopener" href="https://github.com/getopenscreen/openscreen">
+								GitHub
+							</Link>
+							<Link rel="noopener" href="https://github.com/getopenscreen/openscreen/releases">
 								<Translate id="footer.project.releases">Releases</Translate>
 							</Link>
 							<LocaleLink to="/blog/">
@@ -132,13 +137,25 @@ export default function Footer(): ReactNode {
 							<Translate id="footer.community.title">Community</Translate>
 						</div>
 						<div className={styles.colLinks}>
-							<Link href="https://github.com/getopenscreen/openscreen/blob/main/CONTRIBUTING.md">
+							<Link
+								rel="noopener"
+								href="https://github.com/getopenscreen/openscreen/blob/main/CONTRIBUTING.md"
+							>
 								<Translate id="footer.community.contributing">Contributing</Translate>
 							</Link>
-							<Link href="https://github.com/getopenscreen/openscreen/blob/main/LICENSE">
+							<Link
+								rel="noopener"
+								href="https://github.com/getopenscreen/openscreen/blob/main/LICENSE"
+							>
 								<Translate id="footer.community.license">License (MIT)</Translate>
 							</Link>
 							<Link href="https://getopenscreen.com/discord/">Discord</Link>
+							<Link to="/privacy/">
+								<Translate id="footer.community.privacy">Privacy</Translate>
+							</Link>
+							<Link to="/terms/">
+								<Translate id="footer.community.terms">Terms</Translate>
+							</Link>
 						</div>
 					</div>
 				</div>

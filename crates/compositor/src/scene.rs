@@ -158,6 +158,95 @@ pub struct ResolvedClipLayout {
     pub screen_cover: bool,
 }
 
+/// One source-time fragment of the layout partition, resolved by the same TS geometry as
+/// the default per-clip layout. Boundaries survive trims without restarting transitions.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneLayoutRegion {
+    pub clip_index: usize,
+    pub start_sec: f32,
+    pub end_sec: f32,
+    pub preset: String,
+    pub layout: ResolvedClipLayout,
+    pub webcam_reactive_zoom: bool,
+    #[serde(default)]
+    pub from_layout: Option<ResolvedClipLayout>,
+    #[serde(default)]
+    pub from_preset: Option<String>,
+    #[serde(default)]
+    pub from_webcam_reactive_zoom: Option<bool>,
+    /// Last contained-layout exit in source time. A zoom crossing it keeps its viewport.
+    #[serde(default)]
+    pub keep_screen_clip_from_sec: Option<f32>,
+    pub transition_start_sec: f32,
+    pub transition_sec: f32,
+}
+
+pub struct SampledLayout<'a> {
+    pub preset: &'a str,
+    pub layout: ResolvedClipLayout,
+    pub from_layout: Option<&'a ResolvedClipLayout>,
+    pub hard_cut: bool,
+    pub progress: f32,
+    pub screen_cover_mix: f32,
+    pub webcam_reactive_zoom: f32,
+    pub webcam_shadow: f32,
+    pub keep_screen_clip_from_sec: Option<f32>,
+}
+
+impl SceneLayoutRegion {
+    pub fn sample(&self, t: f32) -> SampledLayout<'_> {
+        let linear = if self.from_layout.is_some() && self.transition_sec > 0.0 {
+            ((t - self.transition_start_sec) / self.transition_sec).clamp(0.0, 1.0)
+        } else { 1.0 };
+        let progress = linear * linear * (3.0 - 2.0 * linear);
+        let mix = |a: f32, b: f32| if progress <= 0.0 { a } else if progress >= 1.0 { b }
+            else { a + (b - a) * progress };
+        let enabled = |on: bool| on as u8 as f32;
+        let shadow = |preset: &str| if preset == "picture-in-picture" { 1.0 } else { 0.0 };
+        let mut layout = self.layout.clone();
+        let mut screen_cover_mix = enabled(layout.screen_cover);
+        let mut reactive = enabled(self.webcam_reactive_zoom);
+        let mut webcam_shadow = shadow(&self.preset);
+        if let Some(from) = self.from_layout.as_ref() {
+            screen_cover_mix = mix(enabled(from.screen_cover), screen_cover_mix);
+            reactive = mix(enabled(self.from_webcam_reactive_zoom.unwrap_or(self.webcam_reactive_zoom)), reactive);
+            webcam_shadow = mix(shadow(self.from_preset.as_deref().unwrap_or(&self.preset)), webcam_shadow);
+            if linear < 1.0 {
+                let rect = |a: SceneRect, b: SceneRect| SceneRect {
+                    x: mix(a.x, b.x), y: mix(a.y, b.y),
+                    width: mix(a.width, b.width), height: mix(a.height, b.height),
+                };
+                let collapsed = |r: SceneRect| SceneRect { x: r.x + r.width / 2.0,
+                    y: r.y + r.height / 2.0, width: 0.0, height: 0.0 };
+                layout.screen_rect = rect(from.screen_rect, layout.screen_rect);
+                layout.webcam_rect = match (from.webcam_rect, layout.webcam_rect) {
+                    (Some(a), Some(b)) => Some(rect(a, b)),
+                    (None, Some(b)) => Some(rect(collapsed(b), b)),
+                    (Some(a), None) => Some(rect(a, collapsed(a))),
+                    _ => None,
+                };
+                // Keep the crop policy through the morph. Its mask is blended separately;
+                // switching the flag at the boundary exposes the entire zoomed footage.
+                layout.screen_cover = from.screen_cover || layout.screen_cover;
+                // A missing camera is a scaled-down endpoint of the visible one, not a
+                // square mask. Keep its relative roundness while its rectangle collapses.
+                layout.webcam_radius_frac = match (from.webcam_rect, self.layout.webcam_rect) {
+                    (Some(_), None) => from.webcam_radius_frac,
+                    (None, Some(_)) => self.layout.webcam_radius_frac,
+                    _ => Some(mix(from.webcam_radius_frac.unwrap_or(0.0),
+                        layout.webcam_radius_frac.unwrap_or(0.0))),
+                };
+                layout.webcam_shape = Some("rectangle".to_owned());
+            }
+        }
+        SampledLayout { preset: &self.preset, layout, from_layout: self.from_layout.as_ref(),
+            hard_cut: self.from_layout.is_none() || self.transition_sec <= 0.0,
+            keep_screen_clip_from_sec: self.keep_screen_clip_from_sec,
+            progress, screen_cover_mix, webcam_reactive_zoom: reactive, webcam_shadow }
+    }
+}
+
 /// Rect normalisé 0..1 du cadre de sortie : x, y en haut-gauche ; width, height.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +282,8 @@ pub struct SceneEffects {
     pub blur: f32,
     /// 0..1 force de l'ombre.
     pub shadow: f32,
+    #[serde(default)]
+    pub webcam_shadow: Option<f32>,
     /// Slider Roundness, en FRACTION du petit côté du cadre de sortie.
     ///
     /// Toute longueur qui traverse ce contrat est une fraction, jamais un nombre de pixels, et
@@ -537,6 +628,109 @@ pub struct SceneCameraFullscreenRegion {
     pub clip_index: Option<usize>,
     pub start_sec: f64,
     pub end_sec: f64,
+    /// La région commence avant ce morceau : un trim ou une frontière de clip l'a coupée, et
+    /// `start_sec` est un bord de coupe, pas son vrai début. Pas de montée ici, plein cadre dès
+    /// la première frame, comme un zoom dont l'ease-in tombe hors du clip.
+    #[serde(default)]
+    pub continues_before: bool,
+    /// Pendant de `continues_before` à la fin : pas de descente au bord de la coupe.
+    #[serde(default)]
+    pub continues_after: bool,
+}
+
+/// Un fragment de région d'effet shader (`docs/shader-effects.md`, B.5). Temps source du clip,
+/// comme les autres régions ; la définition (code, paramètres) voyage avec chaque fragment.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneShaderEffect {
+    #[serde(default)]
+    pub clip_index: Option<usize>,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    /// L'étendue de la pilule ENTIÈRE en temps programme, d'où `ctx.region`. Absente : la
+    /// progression court sur le fragment, en temps source.
+    #[serde(default)]
+    pub programme_start_sec: Option<f64>,
+    #[serde(default)]
+    pub programme_end_sec: Option<f64>,
+    #[serde(default)]
+    pub target: ShaderEffectTarget,
+    /// Version du contrat. Une version que ce compositeur ne connaît pas ne se dessine pas.
+    #[serde(default = "default_contract")]
+    pub contract: u32,
+    /// Le WGSL de l'agent : une `fn effect(uv: vec2<f32>) -> vec4<f32>`.
+    pub code: String,
+    /// Les paramètres déclarés, dans l'ordre de la struct `FxParams` générée.
+    #[serde(default)]
+    pub params: Vec<ShaderParamDecl>,
+    /// Les valeurs, déjà normalisées par l'app : un nombre, ou 2 ou 4 floats.
+    #[serde(default)]
+    pub values: std::collections::HashMap<String, ShaderParamValue>,
+    /// Les paramètres animés : nom → images clés triées par `at_sec`. Une piste remplace la valeur
+    /// de `values` ; absente (le cas courant), le paramètre garde sa valeur fixe.
+    #[serde(default)]
+    pub animate: std::collections::HashMap<String, Vec<ShaderKeyframe>>,
+    /// Le fichier de l'image que lit `image()` (PNG ou JPEG). Absent, le cas courant : l'effet
+    /// n'a ni `image()` ni son binding, et compile comme avant que les images existent.
+    #[serde(default)]
+    pub image: Option<String>,
+}
+
+/// Une image clé d'un paramètre animé. `at_sec` est compté depuis le début de la pilule, sur
+/// l'horloge de `ctx.region.z`. La courbe va de cette image clé à la suivante : linéaire par
+/// défaut, `bezier` (x1, y1, x2, y2), `spring` (le rebond, 0 à 0,9) ou `hold` (palier).
+///
+/// Des champs optionnels plutôt qu'une enum, pour la même raison que `SceneAnnotation::space` :
+/// une forme de courbe inconnue d'un binaire plus ancien retombe sur le linéaire au lieu de faire
+/// échouer toute la scène.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShaderKeyframe {
+    pub at_sec: f32,
+    pub value: ShaderParamValue,
+    #[serde(default)]
+    pub bezier: Option<[f32; 4]>,
+    #[serde(default)]
+    pub spring: Option<f32>,
+    #[serde(default)]
+    pub hold: bool,
+}
+
+fn default_contract() -> u32 {
+    crate::shader_fx::CONTRACT
+}
+
+/// Ce qu'un effet transforme : l'image sans les textes, les textes seuls, ou les deux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShaderEffectTarget {
+    #[default]
+    Image,
+    Text,
+    Both,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ShaderParamDecl {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: ShaderParamType,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShaderParamType {
+    Number,
+    Toggle,
+    Color,
+    Point,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum ShaderParamValue {
+    Scalar(f32),
+    Vector(Vec<f32>),
 }
 
 /// Rendu du curseur.
@@ -595,6 +789,11 @@ pub struct SceneCursorSprite {
     /// shaders le modèlent au lieu d'extruder le sprite, qui reste l'art en 2D.
     #[serde(default)]
     pub sculpt: Option<String>,
+    /// Le verre de cet état à plat, `"<thème>/<état>"` comme `sculpt` mais 3D éteinte comprise :
+    /// le shader dessine ce modèle en lentille de verre posée sur l'image (mode 19,
+    /// `frame_geometry::cursor_glass_cb`) au lieu du sprite, qui ne sert plus qu'au sélecteur.
+    #[serde(default)]
+    pub glass: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -666,6 +865,43 @@ pub enum SceneAudioTrackKind {
     Voiceover,
 }
 
+/// One click to be heard: `time_sec` is its place on the OUTPUT programme, `gain` the linear
+/// level of the hit (side clicks a little quieter than the left), `release` which of the two
+/// samples to play.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneClickHit {
+    pub time_sec: f64,
+    #[serde(default = "default_one")]
+    pub gain: f32,
+    #[serde(default)]
+    pub release: bool,
+}
+
+/// The "mouse clicks" toggle: the recorded click times, already projected onto the programme,
+/// plus the two hit samples to play them with.
+///
+/// Deliberately not an imported audio track. A bed baked into one file cannot follow an edit —
+/// `SceneAudioTrack`'s content is placed, never stretched, so every hit after a speed region
+/// drifts — while hits laid out here are positioned by the app's own projection, the same one
+/// imported audio tracks are placed with, so they cannot disagree with the picture.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneClickSound {
+    /// Absolute paths to the press and release samples, 48 kHz-friendly WAV files. `default` for
+    /// the usual reason: a half-written block must cost the sound, never the whole scene parse.
+    #[serde(default)]
+    pub down_path: String,
+    #[serde(default)]
+    pub up_path: String,
+    #[serde(default)]
+    pub hits: Vec<SceneClickHit>,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneOutput {
@@ -730,6 +966,8 @@ pub struct Scene {
     /// `#[serde(default)]` : champ ajouté après coup, absent des JSON de test existants.
     #[serde(default)]
     pub camera_fullscreen_regions: Vec<SceneCameraFullscreenRegion>,
+    #[serde(default)]
+    pub layout_regions: Vec<SceneLayoutRegion>,
     pub cursor: SceneCursor,
     /// Global audio finishing. Default keeps old scene payloads bit-for-bit compatible.
     #[serde(default)]
@@ -738,12 +976,24 @@ pub struct Scene {
     /// absent from every scene written before this, and from a project with none.
     #[serde(default)]
     pub audio_tracks: Vec<SceneAudioTrack>,
+    /// Click hits for the "mouse clicks" toggle. `#[serde(default)]`: an empty `hits` is the
+    /// same as the field being absent, which is every scene written before this.
+    #[serde(default)]
+    pub click_sound: SceneClickSound,
     /// Crop écran par clip, dans le même ordre que `clips` (`cropByClip` côté TS).
     #[serde(default)]
     pub crop_by_clip: Vec<Option<SceneCrop>>,
+    /// Half turn of each clip's main picture, same order as `clips` (`rotationByClip` on
+    /// the TS side). Values are 0 or 180; any other u16 is treated as upright. Absent in every
+    /// scene written before it.
+    #[serde(default)]
+    pub rotation_by_clip: Vec<u16>,
     /// Effet d'arrière-plan de la webcam. Absent = aucun effet.
     #[serde(default)]
     pub webcam_effect: Option<SceneWebcamEffect>,
+    /// Effets shader écrits par un agent (`shader_fx`). Absent = aucun.
+    #[serde(default)]
+    pub shader_effects: Vec<SceneShaderEffect>,
     /// État de rendu interne, positionné par `for_clip_window` (jamais envoyé par l'app).
     #[serde(skip)]
     pub(crate) active_clip_index: usize,
@@ -751,9 +1001,18 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub fn layout_at(&self, t: f32) -> Option<SampledLayout<'_>> {
+        self.layout_regions.iter().find(|r| r.clip_index == self.active_clip_index
+            && t >= r.start_sec && t < r.end_sec).map(|r| r.sample(t))
+    }
     /// Parse le JSON produit par `buildSceneDescription` (TS).
     pub fn from_json(json: &str) -> anyhow::Result<Scene> {
         Ok(serde_json::from_str(json)?)
+    }
+
+    /// Whether the clip being composed is turned by 180°.
+    pub fn screen_turned(&self) -> bool {
+        self.rotation_by_clip.get(self.active_clip_index) == Some(&180)
     }
 
     /// Copie de scène limitée aux régions du clip actif. `clipIndex` est l'identité fiable
@@ -788,8 +1047,12 @@ impl Scene {
         scene.camera_fullscreen_regions.retain(|region| {
             belongs(region.clip_index, region.start_sec, region.end_sec)
         });
+        scene.layout_regions.retain(|region| belongs(Some(region.clip_index), region.start_sec as f64, region.end_sec as f64));
         scene.annotations.retain(|annotation| {
             belongs(annotation.clip_index, annotation.start_sec, annotation.end_sec)
+        });
+        scene.shader_effects.retain(|effect| {
+            belongs(effect.clip_index, effect.start_sec, effect.end_sec)
         });
         // Le layout dépend de la FORME de la source du clip (dimensions natives × crop), qui
         // varie d'un clip à l'autre. On installe donc celui du clip composé dans les champs
@@ -910,6 +1173,24 @@ mod tests {
         // Un cadre normal, lui, suit le réglage.
         assert_eq!(effects(r#","frame":"window""#).frame.theme_override(), None);
         assert_eq!(effects(r#","frame":"laptop""#).frame.theme_override(), None);
+    }
+
+    #[test]
+    fn a_click_sound_payload_reads_the_apps_camel_case_names() {
+        let clicks: SceneClickSound = serde_json::from_str(
+            r#"{"downPath":"/u/click-down.wav","upPath":"/u/click-up.wav","hits":[
+                {"timeSec":2.5,"gain":0.7,"release":true},{"timeSec":4.0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(clicks.down_path, "/u/click-down.wav");
+        assert_eq!(clicks.hits.len(), 2);
+        assert_eq!(clicks.hits[0].time_sec, 2.5);
+        assert!(clicks.hits[0].release);
+        // A hit that carries no level is a full-strength press.
+        assert_eq!(clicks.hits[1].gain, 1.0);
+        // And a scene from before the field reads as no hits, not as a parse failure.
+        assert!(SceneClickSound::default().hits.is_empty());
+        assert!(serde_json::from_str::<SceneClickSound>("{}").unwrap().hits.is_empty());
     }
 
     #[test]
@@ -1138,6 +1419,25 @@ mod annotation_tests {
             filtered.annotations.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
             vec!["keep", "under-trim"]
         );
+    }
+
+    #[test]
+    fn rotation_by_clip_defaults_empty_and_reads_the_active_clip() {
+        let scene = Scene::from_json(&scene_json("[]")).expect("parse");
+        assert!(scene.rotation_by_clip.is_empty());
+        assert!(!scene.screen_turned());
+        let mut turned = scene.clone();
+        turned.rotation_by_clip = vec![0, 180];
+        assert!(!turned.for_clip_window(0, 0.0, 1.0).screen_turned());
+        assert!(turned.for_clip_window(1, 0.0, 1.0).screen_turned());
+        // Only a half turn counts; anything else stays upright.
+        turned.rotation_by_clip = vec![90];
+        assert!(!turned.for_clip_window(0, 0.0, 1.0).screen_turned());
+        // The field arrives from the app as `rotationByClip`.
+        let json = scene_json("[]").replace(r#""cropByClip":[]"#, r#""cropByClip":[],"rotationByClip":[180]"#);
+        let parsed = Scene::from_json(&json).expect("parse rotationByClip");
+        assert_eq!(parsed.rotation_by_clip, vec![180]);
+        assert!(parsed.screen_turned());
     }
 
     #[test]

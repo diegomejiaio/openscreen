@@ -50,6 +50,7 @@
 		"cameraCaptureUnavailable": "카메라를 열 수 없습니다. 카메라 없이 녹화합니다.",
 		"microphoneDefaulted": "선택한 마이크를 확인할 수 없습니다. 기본 입력을 녹음합니다.",
 		"microphoneUnavailable": "이 버전의 macOS에서는 마이크를 녹음할 수 없습니다. 마이크 없이 녹화합니다.",
+		"restartFailed": "새 녹화를 시작할 수 없습니다. 이전 녹화는 삭제되었습니다.",
 		"accessibilityAllowAndRetry": "OpenScreen의 손쉬운 사용 접근을 허용한 다음, 카운트다운을 시작하려면 다시 녹화를 누르세요.",
 		"cursorAccessibilityUnavailable": "손쉬운 사용 권한이 꺼져 있습니다. 녹화는 계속되지만 커서 효과가 제한될 수 있습니다. 모든 커서 효과를 사용하려면 시스템 설정에서 권한을 켜세요.",
 		"selectSource": "녹화할 소스를 선택해 주세요"
@@ -79,6 +80,7 @@
 		"nothingToCopy": "속성을 복사할 영역을 선택하세요",
 		"nothingToPaste": "복사된 속성이 없습니다",
 		"pasteAssetMissing": "이 오디오 트랙의 파일이 이 프로젝트에 없습니다",
+		"pasteEffectOverlap": "그 위치에 이미 다른 효과가 있습니다. 효과는 한 번에 하나만 사용할 수 있습니다",
 		"kinds": {
 			"zoom": "줌",
 			"speed": "속도",
@@ -140,7 +142,10 @@
 			"noScreensFound": "화면을 찾을 수 없음",
 			"noWindowsFound": "창을 찾을 수 없음",
 			"cancel": "취소"
-		}
+		},
+		"recordingsFolder": "녹화 폴더",
+		"resetRecordingsFolder": "기본값으로 재설정",
+		"recordingsFolderFailed": "해당 폴더로 전환하지 못했습니다"
 	},
 	"mediaStage": {
 		"openProjectFirst": "먼저 프로젝트를 여세요",
@@ -156,6 +161,7 @@
 		"close": "닫기",
 		"transcriptReady": "대본 준비 완료",
 		"regenerateAs": "다음 언어로 재생성",
+		"namesAndTerms": "이름 및 용어",
 		"auto": "자동",
 		"regenerate": "재생성",
 		"regenerateTip": "재생성: 선택한 언어로 다시 받아씁니다",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "내보내기에 실패했습니다.",
 		"writingFile": "파일 쓰는 중…",
 		"renderingFrames": "프레임 렌더링 중",
+		"renderingGif": "GIF 내보내는 중",
 		"framesEta": "{{current}} / {{total}} 프레임 · 예상 남은 시간 {{eta}}초",
 		"preparingEncoder": "인코더 준비 중…",
 		"close": "닫기",
@@ -209,7 +216,12 @@
 		"failedToWriteFile": "파일 쓰기에 실패했습니다",
 		"qualityUpscaleWarning": "업스케일",
 		"exportedVideoOf": "분량의 영상을 내보냈습니다. 소요 시간:",
-		"nothingToExport": "내보낼 항목이 없습니다 — 타임라인이 비어 있습니다."
+		"nothingToExport": "내보낼 항목이 없습니다 — 타임라인이 비어 있습니다.",
+		"validationFailed": "내보낸 동영상을 검증할 수 없습니다. 대상 파일은 교체되지 않았습니다. 다시 내보내세요.",
+		"noReadableFrames": "내보낸 동영상 프레임이 없습니다. 클립에 읽을 수 있는 동영상이 있는지 확인한 후 다시 내보내세요.",
+		"cameraEnded": "클립 {{clip}}을(를) 내보낼 수 없습니다. 클립 시작 전에 카메라 동영상이 끝납니다. 카메라를 다시 녹화하거나 카메라 트랙을 제거한 후 내보내세요.",
+		"cameraUnreadable": "클립 {{clip}}을(를) 내보낼 수 없습니다. 클립 시작 지점에 읽을 수 있는 카메라 프레임이 없습니다. 카메라를 다시 녹화하거나 카메라 트랙을 제거한 후 내보내세요.",
+		"screenUnreadable": "클립 {{clip}}을(를) 내보낼 수 없습니다. 클립 시작 지점의 화면 동영상을 읽을 수 없습니다. 녹화 파일을 확인하거나 클립을 조정한 후 다시 내보내세요."
 	},
 	"inspector": {
 		"resetFocusPoint": "포커스 지점 재설정",
@@ -223,7 +235,19 @@
 		"cropDescription": "녹화 화면을 다시 프레이밍 — 화면 비율을 선택하고 유지할 영역으로 확대합니다.",
 		"openCrop": "자르기 열기…",
 		"deleteRegion": "구간 삭제",
-		"freehandRendersAsBox": "내보내기에서 자유형 도형은 외곽 사각형으로 덮입니다. 더 많이 덮되, 부족하게 덮지는 않습니다."
+		"freehandRendersAsBox": "내보내기에서 자유형 도형은 외곽 사각형으로 덮입니다. 더 많이 덮되, 부족하게 덮지는 않습니다.",
+		"effectError": "이 컴퓨터에서 컴파일되지 않습니다",
+		"effectTarget": "적용 대상",
+		"effectTargetImage": "이미지",
+		"effectTargetText": "텍스트",
+		"effectTargetBoth": "둘 다",
+		"effectCost": "부하",
+		"effectTierLight": "가벼움",
+		"effectTierMedium": "보통",
+		"effectTierHeavy": "무거움",
+		"effectTierVeryHeavy": "매우 무거움",
+		"effectCode": "코드",
+		"copyEffectCode": "코드 복사"
 	},
 	"chat": {
 		"changeProvider": "제공업체 변경",
@@ -268,7 +292,7 @@
 			"subtitle": "채팅은 언어 모델과 대화하며 영상을 편집합니다. 신뢰하는 공급자를 골라 API 키를 연결하면 시작할 수 있습니다.",
 			"feature1": "무음을 잘라내고, 끊김을 줄이며, 군더더기 말을 지웁니다",
 			"feature2": "자막을 추가하고, 카메라를 확대하며, 제목을 만듭니다",
-			"feature3": "원하는 대로 구간을 다시 쓰고, 표현을 바꾸거나 클립을 나눕니다",
+			"feature3": "원하는 대로 구간을 다시 쓰고, 표현을 바꾸거나 클립 순서를 바꿉니다",
 			"cta": "공급자 설정",
 			"disclaimer": "영상 전사본은 선택한 공급자에게 전송됩니다. 공급자를 연결하기 전까지는 아무것도 공유되지 않습니다."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "세션 전환 또는 새로 만들기",
 			"empty": "아직 대화가 없습니다.",
 			"msgsCount": "메시지 {{count}}개 · {{date}}"
-		}
+		},
+		"stop": "중지",
+		"stopping": "중지하는 중…",
+		"stopped": "이 턴을 중지했습니다. 이미 적용된 편집은 유지됩니다.",
+		"stopFailed": "에이전트 턴을 중지할 수 없습니다.",
+		"usageComplete": "{{tokens}} 토큰",
+		"usagePartial": "확인된 {{tokens}} 토큰 · 불완전",
+		"usageUnavailable": "토큰 사용량을 확인할 수 없음",
+		"usageCoverage": "모델 호출 {{calls}}회 중 {{counted}}회 집계",
+		"usageInput": "입력: {{tokens}}",
+		"usageOutput": "출력: {{tokens}}",
+		"usageCachedInput": "보고된 캐시 입력: {{tokens}}",
+		"usageCacheCreation": "보고된 캐시 생성 입력: {{tokens}}",
+		"usageReasoning": "보고된 추론 출력: {{tokens}}",
+		"executionSteps": "실행 단계",
+		"stepStatus": {
+			"running": "실행 중",
+			"succeeded": "성공",
+			"failed": "실패",
+			"stopped": "중지됨"
+		},
+		"stepReasoning": "추론"
 	},
 	"newProjectDialog": {
 		"title": "새 프로젝트",
@@ -319,7 +364,15 @@
 		"openHint": "열기",
 		"browseFiles": "파일 찾아보기…",
 		"deleteProject": "프로젝트 삭제",
-		"confirmDelete": "이 프로젝트를 삭제할까요? 녹화 파일은 유지됩니다."
+		"confirmDelete": "이 프로젝트를 삭제할까요? 녹화 파일은 유지됩니다.",
+		"confirmDeleteProject": "이 프로젝트를 삭제할까요?",
+		"alsoTrash": "녹화 파일도 휴지통으로 이동 ({{size}})",
+		"alsoRecycle": "녹화 파일도 휴지통으로 이동 ({{size}})",
+		"recordingsKeptFor": "{{projects}}에서 사용 중인 녹화 파일은 유지됩니다.",
+		"recordingsKeptUnreadable": "일부 프로젝트를 읽을 수 없어 이 프로젝트의 녹화 파일은 유지됩니다.",
+		"trashFailed": "녹화 파일을 휴지통으로 이동하지 못했습니다. 영구적으로 삭제할까요?",
+		"recycleFailed": "녹화 파일을 휴지통으로 이동하지 못했습니다. 영구적으로 삭제할까요?",
+		"deletePermanently": "영구 삭제"
 	},
 	"editClipDialog": {
 		"title": "클립 편집",
@@ -330,20 +383,14 @@
 		"duration": "최종 길이",
 		"reset": "재설정",
 		"apply": "적용",
+		"rotation": "회전",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "화면을 거꾸로 뒤집습니다(예: 거꾸로 장착한 카메라)",
 		"pickClipTitle": "편집할 클립 선택",
 		"clipLabel": "클립 {{index}}",
 		"volume": "볼륨",
 		"mute": "음소거"
-	},
-	"insertSourceDialog": {
-		"title": "소스 삽입",
-		"subtitle": "\"{{assetLabel}}\"을(를) 타임라인 어디에 배치할까요?",
-		"addBefore": "앞에 추가",
-		"addBeforeDesc": "대상 클립 앞에 전체 소스를 삽입합니다.",
-		"addAfter": "뒤에 추가",
-		"addAfterDesc": "대상 클립 뒤에 전체 소스를 삽입합니다.",
-		"split": "여기서 분할하여 삽입",
-		"splitDesc": "드롭 지점에서 대상 클립을 분할하고 그 사이에 소스를 삽입합니다."
 	},
 	"cropDialog": {
 		"subtitle": "영역이나 핸들을 드래그하여 자르기 영역을 조정하세요"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "추론 강도",
 		"apiKeyLabel": "API 키",
 		"apiKeyHintStored": "safeStorage에 저장되어 있습니다. 기존 항목을 유지하려면 비워 두세요.",
-		"projectEditsLabel": "프로젝트 편집",
+		"projectEditsLabel": "에이전트 편집",
 		"projectEditsHint": "끄면 에이전트가 타임라인을 변경하기 전에 확인을 요청합니다. 편집은 항상 실행 취소할 수 있습니다.",
 		"allowAgentEdits": "에이전트의 프로젝트 편집 허용",
 		"disconnect": "연결 해제",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "MCP 서버",
-		"description": "Claude Code나 Codex처럼 직접 실행하는 MCP 클라이언트가 편집기에 열린 프로젝트에서 AI 편집 도구를 사용할 수 있게 합니다. 클라이언트는 자체 계정으로 로그인하며, OpenScreen은 이를 절대 보지 않습니다.",
+		"description": "Claude Code나 Codex처럼 직접 실행하는 MCP 클라이언트가 편집기에 열린 프로젝트뿐 아니라 모든 프로젝트에서 AI 편집 도구를 사용할 수 있게 합니다. 클라이언트는 자체 계정으로 로그인하며, OpenScreen은 이를 절대 보지 않습니다.",
 		"enableLabel": "서버",
 		"enable": "MCP 서버 사용",
-		"editsLabel": "프로젝트 편집",
-		"allowEdits": "MCP 클라이언트의 프로젝트 편집 허용",
-		"editsHint": "기본값은 꺼짐입니다. 클라이언트는 프로젝트를 읽을 수 있지만 모든 편집 시도는 거부됩니다. 켜면 각 편집이 적용되는 즉시 저장되며 실행 취소할 수 있습니다.",
+		"editsLabel": "MCP 편집",
+		"allowEdits": "MCP 클라이언트의 프로젝트 편집, 녹화, 내보내기 허용",
+		"editsHint": "기본값은 꺼짐입니다. 클라이언트는 프로젝트를 읽을 수 있지만 모든 편집, 녹화, 내보내기 시도는 거부됩니다. 켜면 각 편집이 도착하는 즉시 저장되며, 편집기에 열린 프로젝트의 편집은 편집기에서 실행 취소할 수 있습니다.",
 		"statusRunning": "실행 중",
 		"statusOff": "꺼짐",
 		"statusError": "실행되지 않음",

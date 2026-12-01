@@ -43,6 +43,7 @@ use crate::ffmpeg as ff;
 use crate::shim::{self, AudioRing};
 
 /// An audio capture to mux alongside the video.
+#[derive(Clone)]
 pub struct AudioSource {
     /// "system" or "microphone" — the label a warning names.
     pub label: &'static str,
@@ -473,8 +474,6 @@ impl Capture {
             // reallocating a plane vector on every frame.
             let nv12 = match importer.import(
                 &crate::dmabuf_import::DmabufFrame {
-                    width: desc.width,
-                    height: desc.height,
                     drm_fourcc: desc.drm_fourcc,
                     modifier: desc.modifier,
                     planes: &desc.planes,
@@ -634,6 +633,7 @@ impl Capture {
         self.audio.as_ref().map(AudioMix::dropped).unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn is_paused(&self) -> bool {
         self.paused_at.is_some()
     }
@@ -779,7 +779,6 @@ mod tests {
             width,
             height,
             video_format: format,
-            pts_ns: -1,
             crop: shim::CropRect { x: 0, y: 0, width, height },
             has_crop: false,
             dmabuf: None,
@@ -1024,7 +1023,7 @@ mod tests {
     fn a_stable_odd_sized_window_is_not_reported_as_resized() {
         let output = std::env::temp_dir().join("openscreen-capture-odd.mp4");
         // 321x241 rounds to the 320x240 the encoder is opened at.
-        let (mut capture, _) =
+        let (capture, _) =
             Capture::start(&output, 320, 240, 30, Some(1_000_000), Some(Backend::Software), Vec::new(), None)
                 .expect("start");
 
@@ -1043,7 +1042,7 @@ mod tests {
     #[test]
     fn an_uncropped_frame_reports_no_divergence() {
         let output = std::env::temp_dir().join("openscreen-capture-nocrop.mp4");
-        let (mut capture, _) =
+        let (capture, _) =
             Capture::start(&output, 320, 240, 30, Some(1_000_000), Some(Backend::Software), Vec::new(), None)
                 .expect("start");
 
@@ -1156,6 +1155,35 @@ mod tests {
             vec![("system", dropped)],
             "the pause must not spend the tally of a drop that happened before it"
         );
+        let _ = std::fs::remove_file(&output);
+    }
+
+    #[test]
+    fn a_paused_capture_resumed_before_it_is_dropped_leaves_its_rings_open() {
+        // The shared-memory retry drops an unstarted capture but keeps its
+        // rings for the replacement. If that capture was paused, it must be
+        // resumed first, or the rings keep refusing samples for the next one.
+        let ring = Arc::new(AudioRing::new(1, AUDIO_SAMPLE_RATE as usize, AUDIO_CHANNELS));
+        let output = std::env::temp_dir().join("openscreen-capture-retire-paused.mp4");
+        let (mut capture, _) = Capture::start(
+            &output,
+            320,
+            240,
+            30,
+            Some(1_000_000),
+            Some(Backend::Software),
+            vec![AudioSource { label: "system", ring: ring.clone(), gain: 1.0, bitrate: 128_000 }],
+            None,
+        )
+        .expect("start");
+        capture.pause();
+        capture.resume();
+        drop(capture);
+
+        ring.push_for_test(&[0.5, -0.5]);
+        let mut drained = Vec::new();
+        ring.drain_into(&mut drained);
+        assert!(!drained.is_empty(), "the ring must take samples after the capture is retired");
         let _ = std::fs::remove_file(&output);
     }
 

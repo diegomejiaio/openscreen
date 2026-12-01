@@ -351,7 +351,12 @@
 		"done": "完成",
 		"ratio": "比例",
 		"cropVideo": "裁剪影片",
-		"lockAspectRatio": "鎖定長寬比"
+		"lockAspectRatio": "鎖定長寬比",
+		"x": "X (px)",
+		"y": "Y (px)",
+		"width": "寬度 (px)",
+		"height": "高度 (px)",
+		"position": "裁切位置與大小（像素）"
 	},
 	"zoom": {
 		"position": {
@@ -388,6 +393,7 @@
 	},
 	"audio": {
 		"outputGain": "輸出音量",
+		"muteRecording": "將錄影靜音",
 		"help": "人聲會自動統一到標準響度。在此基礎上調整輸出音量；它在預覽與匯出中的效果完全一致。",
 		"reset": "重設音訊",
 		"title": "音訊"
@@ -412,6 +418,9 @@
 		"model3dTip": "將預設游標繪製為帶陰影的 3D 物件",
 		"clickImpact": "點擊按壓",
 		"clickImpactTip": "每次點擊時螢幕會輕微移動",
+		"clickSound": "滑鼠聲音",
+		"clickSoundTip": "每次點擊都有音效，預覽與匯出都能聽到",
+		"clickSoundVolume": "點擊音量",
 		"help": "根據錄製的遙測資料繪製游標：主題、大小、平滑、動態模糊與點擊回彈。",
 		"size": "大小",
 		"title": "游標",

@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { HUD_TOOLTIP_STACK_HEIGHT } from "../src/components/launch/hudGeometry";
 import {
 	clampHudBoundsToWorkArea,
 	clampHudContentToWorkArea,
+	hudBarAnchor,
 	hudDragDestination,
 	hudResizeBounds,
+	NOTES_WINDOW_FLOOR_HEIGHT,
+	NOTES_WINDOW_HEIGHT,
+	notesWindowHeight,
 	parseHudContentRect,
+	WAYLAND_HUD_BAR_TOP,
 } from "./hudWindowBounds";
 
 // 1920x1080 with a 48px taskbar at the bottom: the work area stops above it.
@@ -220,6 +226,69 @@ describe("hud resize bounds", () => {
 	});
 });
 
+describe("hud bar home (#1136)", () => {
+	/** The stack with a popover of `height` open above the bar, centred and bottom-anchored. */
+	const stackWith = (height: number) => {
+		const stackHeight = BAR.height + 8 + height;
+		return {
+			x: BAR.x,
+			y: WINDOW.height - BAR_BOTTOM_INSET - stackHeight,
+			width: BAR.width,
+			height: stackHeight,
+		};
+	};
+	/** A re-clamp as windows.ts runs it once the bar has a home: same size, placed from home. */
+	const placeFromHome = (
+		bounds: typeof WINDOW,
+		content: typeof BAR,
+		home: { x: number; y: number },
+	) =>
+		hudResizeBounds({
+			bounds,
+			previousContent: content,
+			anchor: home,
+			width: bounds.width,
+			height: bounds.height,
+			nextContent: content,
+			workArea: WORK_AREA,
+		});
+
+	it("gives the same point for the bar and for a stack with a popover above it", () => {
+		expect(hudBarAnchor(WINDOW, stackWith(320))).toEqual(hudBarAnchor(WINDOW, BAR));
+		expect(hudBarAnchor(WINDOW, BAR)).toEqual({
+			x: WINDOW.x + BAR.x + BAR.width / 2,
+			y: WINDOW.y + BAR.y + BAR.height,
+		});
+	});
+
+	it("puts the bar back where it was dropped once a popover that pushed it closes", () => {
+		// The report: the bar dropped near the top of the screen, its top at y 200.
+		const dropped = dragTo(0, 200 - BAR.y - WINDOW.y);
+		expect(barOnScreen(dropped).top).toBe(200);
+		const home = hudBarAnchor(dropped, BAR);
+
+		// The language menu (320 px) has no room above the bar: the window moves down to fit it…
+		const language = placeFromHome(dropped, stackWith(320), home);
+		expect(language.y + stackWith(320).y).toBe(WORK_AREA.y);
+		expect(barOnScreen(language).top).toBeGreaterThan(200);
+		// …and back once it closes. It used to stay down, at 268 in the report.
+		const closed = placeFromHome(language, BAR, home);
+		expect(barOnScreen(closed).top).toBe(200);
+
+		// Device settings (470 px) pushes from home, not from where the menu left it, and
+		// returns there too.
+		const device = placeFromHome(closed, stackWith(470), home);
+		expect(device.y + stackWith(470).y).toBe(WORK_AREA.y);
+		expect(barOnScreen(placeFromHome(device, BAR, home)).top).toBe(200);
+	});
+
+	it("leaves a bar with room above it alone when a popover opens", () => {
+		const atBottom = dragTo(0, 4000);
+		const home = hudBarAnchor(atBottom, BAR);
+		expect(placeFromHome(atBottom, stackWith(470), home)).toEqual(atBottom);
+	});
+});
+
 describe("hud content rect parsing", () => {
 	it("accepts a measured rect", () => {
 		expect(parseHudContentRect({ x: 185.5, y: 612, width: 560, height: 64 })).toEqual({
@@ -236,5 +305,31 @@ describe("hud content rect parsing", () => {
 		expect(parseHudContentRect({ x: 0, y: 0, width: Number.NaN, height: 64 })).toBeNull();
 		expect(parseHudContentRect({ x: 0, y: 0, width: 0, height: 64 })).toBeNull();
 		expect(parseHudContentRect({ x: 0, y: 0, width: 560 })).toBeNull();
+	});
+});
+
+describe("Notes opening height (GNOME Wayland)", () => {
+	it("keeps its height where the app places its own windows", () => {
+		expect(notesWindowHeight(false)).toBe(NOTES_WINDOW_HEIGHT);
+	});
+
+	it("ends above the HUD bar and its tooltips when both start at the work area's top edge", () => {
+		// Notes opens at the top edge (notesPlacement.ts); the HUD's top is at that edge or below.
+		expect(notesWindowHeight(true) + HUD_TOOLTIP_STACK_HEIGHT).toBeLessThanOrEqual(
+			WAYLAND_HUD_BAR_TOP,
+		);
+		// What it replaces: at 540px Notes reached into the bar even from the same corner.
+		expect(NOTES_WINDOW_HEIGHT).toBeGreaterThan(WAYLAND_HUD_BAR_TOP);
+	});
+
+	it("follows the bar when the HUD reports less room above it", () => {
+		// A 600px screen leaves the bar 374px below the HUD's top (CodeRabbit on #1586).
+		expect(notesWindowHeight(true, 374)).toBe(374 - HUD_TOOLTIP_STACK_HEIGHT);
+		expect(notesWindowHeight(true, 900)).toBe(NOTES_WINDOW_HEIGHT);
+		expect(notesWindowHeight(true, 503.6)).toBe(417);
+	});
+
+	it("stops at a readable floor on a screen too short for it", () => {
+		expect(notesWindowHeight(true, 120)).toBe(NOTES_WINDOW_FLOOR_HEIGHT);
 	});
 });

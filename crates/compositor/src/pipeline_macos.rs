@@ -31,14 +31,16 @@
 
 use crate::audio::{
     apply_clip_gains, assemble_concatenated_pcm, build_audio_concat_plan, finish_audio,
-    mix_external_tracks, AacEncoder, PlanarPcm,
+    mix_click_hits, mix_external_tracks, AacEncoder, PlanarPcm,
 };
 use crate::audio_jobs::{decode_and_stretch_clip_audio, ClipAudioJobs};
 use crate::compositor::Compositor;
 use crate::d3d::Gpu;
+use crate::export_control::{with_validated_mp4_output, ExportControl};
 use crate::timeline_walk::NextFrameTime;
 use anyhow::{anyhow, bail, Result};
 use std::ffi::{c_void, CString};
+use std::path::Path;
 use std::ptr;
 
 /// Identique à `pipeline_windows::Stats`. Voir la doc là-bas pour la sémantique.
@@ -59,20 +61,48 @@ impl Drop for FrameGuard {
     }
 }
 
+/// Garde RAII sur le conteneur de sortie : ferme son fichier puis le libère au Drop, `?` compris.
+/// Une annulation est une sortie ordinaire de l'export : sans elle, chaque export annulé
+/// laisserait derrière lui un descripteur ouvert et le contexte du muxer.
+struct OutputGuard(*mut crate::ffi::AVFormatContext);
+
+impl Drop for OutputGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let mut pb = crate::ffi::sn_fmt_get_pb(self.0);
+            if !pb.is_null() {
+                crate::ffi::avio_closep(&mut pb);
+                crate::ffi::sn_fmt_set_pb(self.0, ptr::null_mut());
+            }
+            crate::ffi::avformat_free_context(self.0);
+        }
+    }
+}
+
+/// Garde RAII sur un AVPacket (le libère au Drop). Identique à `pipeline_windows::PacketGuard`.
+struct PacketGuard(*mut crate::ffi::AVPacket);
+
+impl Drop for PacketGuard {
+    fn drop(&mut self) {
+        unsafe { crate::ffi::av_packet_free(&mut self.0) };
+    }
+}
+
 /// Au-delà de cette distance vers l'avant, `Decoder::seek_to` repart d'une image clé
 /// plutôt que de dérouler. Identique à `pipeline_windows::SEEK_FORWARD_MAX_SEC` — le
 /// seuil dépend du GOP des captures, pas du backend de décodage.
 const SEEK_FORWARD_MAX_SEC: f64 = 0.5;
 
 /// Pourquoi ce décodeur est ouvert. La preview et l'export ne demandent pas la même chose
-/// au décodeur, et sur macOS ils ne prennent donc pas le même backend.
+/// au décodeur. Sur macOS ils prennent aujourd'hui le même backend (logiciel pour le H.264
+/// 8 bits, cf. `open_with`), mais l'intention reste journalisée pour les rapports de bug.
 ///
 /// La preview lit au temps réel : il lui suffit de tenir la cadence, et elle scrube, donc la
 /// latence d'un seek pèse plus que le débit. Une marche d'export déroule aussi vite que la
 /// machine le permet — c'est du débit pur, et l'arbitrage n'est pas le même.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DecodeIntent {
-    /// Lecture temps réel (`live.rs`). Arbitrage historique, inchangé.
+    /// Lecture temps réel (`live.rs`).
     Preview,
     /// Marche d'export (`timeline_walk`, `gif_export`).
     Export,
@@ -256,13 +286,24 @@ impl Decoder {
                 //
                 // RESTE NON MESURÉ : 10 bits. Il garde VideoToolbox, la condition l'écarte
                 // par construction (`format == YUV420P`), et le chemin logiciel le tronquerait
-                // en 8 bits (`CpuFrames` ne rend que du NV12). La preview aussi n'a pas été
-                // mesurée, et la changer sans la mesurer serait exactement l'erreur que ce
-                // commit corrige.
-                _ if intent == DecodeIntent::Export && is_h264_8bit => false,
+                // en 8 bits (`CpuFrames` ne rend que du NV12).
+                //
+                // LA PREVIEW AUSSI, mesurée depuis (#585). Mac mini M1, aperçu 4K60 H.264 :
+                //
+                //     VideoToolbox   50 frames manquées / 1200   seek 254 ms
+                //     logiciel        1 frame  manquée  / 1200   seek 152 ms
+                //
+                // À 120 fps en 4K, VideoToolbox décroche. Le prix : 0,3 à 0,65 cœur et 3 à 5x
+                // plus de mémoire. Batterie non mesurée. Le H.264 8 bits passe donc en
+                // logiciel quelle que soit l'intention ; HEVC et 10 bits restent sur VT.
+                _ if is_h264_8bit => false,
                 _ => true,
             };
-            let r = if want_hw {
+            // A VideoToolbox device can be created even when this codec has no
+            // VideoToolbox decoder (notably VP8). In that case get_format selects
+            // CPU frames, but cpu=None would send them straight to the Metal
+            // compositor without its required NV12/CVPixelBuffer conversion.
+            let r = if want_hw && codec_supports_videotoolbox(dec) {
                 crate::ffi::av_hwdevice_ctx_create(
                     &mut hwdev,
                     crate::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
@@ -588,9 +629,18 @@ impl Decoder {
         }
     }
 
-    /// Durée réellement annoncée par le flux vidéo (symétrique de
-    /// `pipeline_windows::Decoder::available_duration_sec`).
+    /// Durée disponible de la source : le plus long du flux vidéo et du conteneur (cf.
+    /// `cover_container_duration`). Symétrique de
+    /// `pipeline_windows::Decoder::available_duration_sec`.
     pub unsafe fn available_duration_sec(&self) -> Option<f64> {
+        crate::timeline_walk::cover_container_duration(
+            self.video_stream_duration_sec(),
+            crate::ffi::sn_fmt_duration(self.fmt),
+        )
+    }
+
+    /// Durée annoncée par le seul flux vidéo, `nb_frames / fps` en repli.
+    unsafe fn video_stream_duration_sec(&self) -> Option<f64> {
         let stream = crate::ffi::sn_fmt_stream(self.fmt, self.vidx);
         let duration = (*stream).duration;
         let tb_sec = self.tb_sec();
@@ -653,6 +703,43 @@ unsafe extern "C" fn get_hw_format_macos(
     }
     // Pas de VideoToolbox offert : prendre le premier format de la liste (système).
     *pix_fmts
+}
+
+unsafe fn codec_supports_videotoolbox(codec: *const crate::ffi::AVCodec) -> bool {
+    if codec.is_null() {
+        return false;
+    }
+    let mut index = 0;
+    loop {
+        let config = crate::ffi::avcodec_get_hw_config(codec, index);
+        if config.is_null() {
+            return false;
+        }
+        if (*config).device_type == crate::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+            && (*config).pix_fmt == crate::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX
+        {
+            return true;
+        }
+        index += 1;
+    }
+}
+
+#[cfg(test)]
+mod webcam_decode_tests {
+    use super::codec_supports_videotoolbox;
+    use crate::ffi::{avcodec_find_decoder, AVCodecID};
+
+    #[test]
+    fn vp8_uses_cpu_presentation_while_h264_can_use_videotoolbox() {
+        unsafe {
+            let vp8 = avcodec_find_decoder(AVCodecID::AV_CODEC_ID_VP8);
+            let h264 = avcodec_find_decoder(AVCodecID::AV_CODEC_ID_H264);
+            assert!(!vp8.is_null());
+            assert!(!h264.is_null());
+            assert!(!codec_supports_videotoolbox(vp8));
+            assert!(codec_supports_videotoolbox(h264));
+        }
+    }
 }
 
 /// Source clip pour `run_composited_multi`. Mêmes champs que `pipeline_windows::ClipSource`.
@@ -866,6 +953,8 @@ impl VideoEncoder {
         (*ctx).framerate = crate::ffi::AVRational { num: fps, den: 1 };
         (*ctx).bit_rate = bit_rate;
         (*ctx).flags |= crate::ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
+        // `rgb2y` / `rgb2uv` de `shaders.metal` : BT.709 limité.
+        crate::ffi::tag_export_color(ctx, crate::ffi::AVColorSpace::AVCOL_SPC_BT709);
 
         // VT : on attache le hw_frames_ctx. En pratique le call-site (run_composited_multi)
         // nous passera un `hw_frames_ctx` pré-construit lié au même device VideoToolbox
@@ -1141,6 +1230,40 @@ pub fn run_composited_multi(
     params: &ExportParams,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Stats> {
+    run_composited_multi_cancellable(clips, out, gpu, comp, cfg, params, progress, &ExportControl::default())
+}
+
+/// `run_composited_multi`, arrêtable entre deux frames par `control` (erreur `ExportCancelled`).
+/// Symétrique de `pipeline_windows::run_composited_multi_cancellable` : le MP4 s'écrit à côté de
+/// `out` et n'est renommé par-dessus qu'une fois complet.
+pub fn run_composited_multi_cancellable(
+    clips: &[ClipSource],
+    out: &str,
+    gpu: &Gpu,
+    comp: &crate::compositor::Compositor,
+    cfg: &crate::config::Cfg,
+    params: &ExportParams,
+    progress: &mut dyn FnMut(u64),
+    control: &ExportControl,
+) -> Result<Stats> {
+    with_validated_mp4_output(Path::new(out), control, |file, staged| {
+        drop(file); // ffmpeg le rouvre par son nom
+        run_multi_inner(clips, &staged.to_string_lossy(), gpu, comp, cfg, params, progress, control)
+    })
+}
+
+/// Encode and close the staged MP4. The caller must validate a displayable
+/// decoded frame before publishing it; returned stats count composed frames.
+fn run_multi_inner(
+    clips: &[ClipSource],
+    out: &str,
+    gpu: &Gpu,
+    comp: &crate::compositor::Compositor,
+    cfg: &crate::config::Cfg,
+    params: &ExportParams,
+    progress: &mut dyn FnMut(u64),
+    control: &ExportControl,
+) -> Result<Stats> {
     if clips.is_empty() {
         bail!("run_composited_multi: aucun clip à exporter");
     }
@@ -1182,6 +1305,7 @@ pub fn run_composited_multi(
             "alloc_output_context2",
         )?;
     }
+    let _output = OutputGuard(octx);
     let ostream = unsafe { crate::ffi::avformat_new_stream(octx, ptr::null()) };
     if ostream.is_null() {
         bail!("avformat_new_stream");
@@ -1218,7 +1342,8 @@ pub fn run_composited_multi(
     let mut audio_jobs: ClipAudioJobs<Option<PlanarPcm>> = ClipAudioJobs::new(clips.len());
     let mut clip_frame_counts: Vec<u64> = vec![0; clips.len()];
 
-    let mut opkt = unsafe { crate::ffi::av_packet_alloc() };
+    let opkt = unsafe { crate::ffi::av_packet_alloc() };
+    let _opkt = PacketGuard(opkt);
 
     // La marche de timeline est PARTAGÉE (`timeline_walk`) : c'est elle qui décide quelle
     // frame source appartient à quelle frame de sortie, en tenant compte des régions de
@@ -1233,6 +1358,11 @@ pub fn run_composited_multi(
         .as_ref()
         .map(|scene| scene.audio_tracks.clone())
         .unwrap_or_default();
+    // Click hits (the "mouse clicks" toggle), laid on the programme by the app.
+    let click_sound = scene
+        .as_ref()
+        .map(|scene| scene.click_sound.clone())
+        .unwrap_or_default();
     frames = unsafe {
         crate::timeline_walk::walk_composited_timeline(
             clips,
@@ -1244,6 +1374,7 @@ pub fn run_composited_multi(
             &mut screen_decs,
             &mut webcam_decs,
             &mut |n| {
+                control.check()?;
                 enc.send_composited(comp, out_w, out_h, n as i64)?;
                 {
                     let _p = crate::export_probe::scope(crate::export_probe::Stage::DrainMux);
@@ -1311,7 +1442,10 @@ pub fn run_composited_multi(
         let plan = build_audio_concat_plan(&clip_frame_counts, &declared_audio, out_fps as f64);
         audio_encoder.encode(
             &finish_audio(
-                mix_external_tracks(assemble_concatenated_pcm(&clip_pcm, &plan), &audio_tracks),
+                mix_click_hits(
+                    mix_external_tracks(assemble_concatenated_pcm(&clip_pcm, &plan), &audio_tracks),
+                    &click_sound,
+                ),
                 audio_settings,
             ),
             octx,
@@ -1321,9 +1455,8 @@ pub fn run_composited_multi(
             crate::ffi::av_write_trailer(octx),
             "write_trailer",
         )?;
-        crate::ffi::avio_closep(&mut pb);
-        crate::ffi::avformat_free_context(octx);
-        crate::ffi::av_packet_free(&mut opkt);
+        // Fichier fermé et contexte libéré par `_output` en fin de portée, avant que
+        // `with_validated_mp4_output` ne renomme le MP4.
     }
 
     let wall_s = t0.elapsed().as_secs_f64();
@@ -1355,6 +1488,13 @@ unsafe fn drain_encoder(
             return Ok(());
         }
         averr(r, "receive_packet")?;
+        // VideoToolbox hands its packets back without a duration. The MP4 muxer then gives the
+        // last sample none and ends the edit list on its pts, and a player drops that frame
+        // whenever its pts falls on a whole millisecond (every third frame index): a 30 fps
+        // export of 277 frames played 276. The time base is 1/fps, so one tick is one frame.
+        if (*opkt).duration <= 0 {
+            (*opkt).duration = 1;
+        }
         av_packet_rescale_ts(opkt, (*ectx).time_base, (*ostream).time_base);
         averr(
             av_interleaved_write_frame(octx, opkt),
@@ -1364,10 +1504,10 @@ unsafe fn drain_encoder(
     }
 }
 
-/// Compte le nombre de frames d'un fichier (utilisé pour la barre de progression).
-/// Le comptage est purement ffmpeg-side, donc portable.
-pub fn probe_frame_count(_path: &str) -> Result<u64> {
-    Err(anyhow!("pipeline_macos::probe_frame_count: non implémenté"))
+/// Count displayable frames by software decoding, including delayed frames at
+/// EOF. No container frame-count metadata or duration estimate is required.
+pub fn probe_frame_count(path: &str) -> Result<u64> {
+    crate::export_control::count_decoded_video_frames(Path::new(path))
 }
 
 // Marqueur pour préserver la signature `fn run_composited(_: &Compositor, ...)`

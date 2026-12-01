@@ -30,8 +30,9 @@ A CLI e o formato de projeto `.openscreen` ainda podem mudar de forma incompatí
 |---|---|
 | macOS | `/Applications/Openscreen.app/Contents/MacOS/Openscreen` |
 | Instalador do Windows | `Openscreen.exe` na pasta escolhida na instalação: `%LOCALAPPDATA%\Programs\Openscreen\` para uma instalação para o usuário atual, `C:\Program Files\Openscreen\` para todos os usuários |
+| Microsoft Store | Nenhum fixo: a pasta muda a cada atualização da Store, então um script ou um agente não tem nada estável para apontar. Use o instalador do Windows para a CLI |
 | `.deb`, `.rpm`, `.pacman` no Linux | `openscreen` |
-| AppImage no Linux | `./Openscreen-Linux-1.11.0.AppImage` |
+| AppImage no Linux | `./Openscreen-Linux-<version>.AppImage` |
 | Nix | `openscreen` |
 
 Os exemplos desta página usam `openscreen`. No macOS e no Windows, use o caminho completo ou um alias:
@@ -41,7 +42,7 @@ Os exemplos desta página usam `openscreen`. No macOS e no Windows, use o caminh
 ```
 
 - `openscreen help`, `--help` ou `-h` mostra o modo de uso.
-- As opções (switches) do Chromium colocadas antes do subcomando são ignoradas. Se o sandbox do Chromium não conseguir iniciar na máquina, execute `./Openscreen-Linux-1.11.0.AppImage --no-sandbox export demo.openscreen`.
+- As opções (switches) do Chromium colocadas antes do subcomando são ignoradas. Se o sandbox do Chromium não conseguir iniciar na máquina, execute `./Openscreen-Linux-<version>.AppImage --no-sandbox export demo.openscreen`.
 - As execuções da CLI não adquirem o bloqueio de instância única do app, então funcionam com o app para desktop aberto.
 - A partir de um checkout do código-fonte, compile o app e seus auxiliares nativos como descrito em [Build and packaging (em inglês)](https://github.com/getopenscreen/openscreen/blob/main/technical-documentation/engineering/build-and-packaging.md) e depois execute `npm run cli -- <command> [options]`.
 
@@ -64,12 +65,14 @@ openscreen record --display 1 --cursor system
 | `--mic` | Captura o microfone padrão |
 | `--mic-device <name>` | Captura o microfone cujo nome contém `<name>`, sem diferenciar maiúsculas de minúsculas. Implica `--mic` |
 | `--system-audio` | Captura o áudio do sistema |
+| `--camera` | Grava a webcam padrão junto com a tela |
+| `--camera-device <name>` | Grava a câmera cujo nome contém `<name>`, sem diferenciar maiúsculas de minúsculas. Implica `--camera` |
 | `--cursor <editable-overlay\|system>` | `editable-overlay` (padrão) oculta o ponteiro do sistema e o grava como dados, para que o editor possa mudar o estilo dele. `system` desenha o ponteiro no vídeo |
 | `--duration <seconds>` | Para automaticamente depois desse tempo |
 | `--project <out.openscreen>` | Ao terminar, grava um arquivo de projeto que referencia a gravação, pronto para `export` ou para o editor. Precisa terminar em `.openscreen` |
 | `--json` | Eventos NDJSON no stdout |
 
-Não há opção de webcam: uma gravação pela CLI contém só a tela e o áudio.
+Com `--camera`, a webcam é gravada junto com a tela, e o arquivo de `--project` a referencia.
 
 **Como parar.** Sem `--duration`, pare uma gravação com Ctrl+C (SIGINT), com SIGTERM ou digitando `stop`, `q` ou `quit` e Enter no stdin dela. Fechar o stdin não para a gravação. Um encerramento forçado pula a finalização normal, então não há evento `done` nem arquivo de projeto.
 
@@ -77,11 +80,12 @@ Não há opção de webcam: uma gravação pela CLI contém só a tela e o áudi
 
 - **macOS.** A captura passa pelo auxiliar do ScreenCaptureKit, sem alternativa. A permissão de Gravação de Tela é obrigatória; para um build de desenvolvimento iniciado a partir de um terminal, conceda-a ao terminal. Com `--mic`, a CLI pede acesso ao microfone se ele ainda não tiver sido concedido. Os cliques e os formatos do ponteiro só são gravados com a permissão de Acessibilidade.
 - **Windows.** A captura passa pelo auxiliar do Windows Graphics Capture, a partir do Windows 10 build 19041. Em builds mais antigos, ou sem o auxiliar, o OpenScreen recorre à captura pelo navegador. O Windows nunca entrega SIGTERM: use Ctrl+C, `stop` no stdin ou `--duration`.
-- **Linux.** A captura passa pelo auxiliar do PipeWire e pelo portal ScreenCast do desktop. O próprio seletor do portal decide o que é gravado, e ele abre a cada execução e espera uma resposta, então `--display` e `--window` não escolhem a fonte e uma gravação no Linux não pode começar sem intervenção humana. É preciso uma sessão de desktop com `xdg-desktop-portal`: uma sessão SSH sem tela não consegue gravar. Só um build sem o auxiliar recorre à captura do Chromium.
+- **Linux (X11 sem portal ScreenCast).** A captura nativa X11 usa diretamente a tela ou janela selecionada. `--display` e `--window` escolhem a fonte, com cursor editável e dados dos cliques, sem seletor de portal. No Wayland, permanece o caminho pelo portal descrito abaixo; um `DISPLAY` do XWayland nunca ativa o backend X11 direto.
+- **Linux com portal ScreenCast (Wayland, ou X11 quando o portal responde).** A captura passa pelo auxiliar do PipeWire e pelo portal ScreenCast do desktop. O próprio seletor do portal decide o que é gravado, e ele abre a cada execução e espera uma resposta, então `--display` e `--window` não escolhem a fonte e uma gravação pelo portal não pode começar sem intervenção humana. É preciso uma sessão de desktop com `xdg-desktop-portal`: uma sessão SSH sem tela não consegue gravar. Só um build sem o auxiliar recorre à captura do Chromium.
 
 ### `openscreen sources` {#openscreen-sources}
 
-Lista as telas, as janelas e os microfones que o app enxerga, para que um script possa escolher valores de `--display`, `--window` e `--mic-device`. No Linux, o seletor do portal continua decidindo o que `record` captura.
+Lista as telas, as janelas, os microfones e as câmeras que o app enxerga, para que um script possa escolher valores de `--display`, `--window`, `--mic-device` e `--camera-device`. No Linux com portal ScreenCast, o seletor do portal continua decidindo o que `record` captura.
 
 ```bash
 openscreen sources                   # human-readable
@@ -99,12 +103,14 @@ Com `--json`, o payload chega dentro do evento final `done`:
     "displays": [{ "index": 0, "id": "screen:1:0", "name": "Entire screen" }],
     "windows": [{ "id": "window:210:0", "name": "My App" }],
     "microphones": [{ "label": "Built-in Microphone" }],
-    "microphoneLabelsUnavailable": false
+    "microphoneLabelsUnavailable": false,
+    "cameras": [{ "label": "FaceTime HD Camera" }],
+    "cameraLabelsUnavailable": false
   }
 }
 ```
 
-`microphoneLabelsUnavailable` é `true` quando os nomes dos dispositivos dependem de uma permissão que não foi concedida, ou quando a lista de dispositivos não pôde ser lida em poucos segundos.
+`microphoneLabelsUnavailable` é `true` quando os nomes dos dispositivos dependem de uma permissão que não foi concedida, ou quando a lista de dispositivos não pôde ser lida em poucos segundos. `cameraLabelsUnavailable` diz o mesmo das câmeras.
 
 **Por que `-o` existe.** A CLI escreve no stdout apenas a própria saída; os diagnósticos do Chromium vão para o stderr. Já o wrapper em volta do processo é outra história. O `xvfb-run` do Ubuntu, a forma usual de rodar um binário gráfico em uma máquina sem tela, junta o stderr ao stdout, então os avisos de inicialização do Chromium chegam antes do JSON e `openscreen sources --json | jq` falha. `-o <file>` escreve em um lugar que nenhum wrapper consegue redirecionar, e evita diferenças de aspas e de codificação entre shells.
 
@@ -132,16 +138,18 @@ openscreen export demo.openscreen -o out.mp4 --auto-zoom --json
 |---|---|
 | `-o, --out <path>` | Arquivo de saída. A extensão, `.mp4` ou `.gif`, define o formato. Padrão: o caminho do projeto com `.mp4` ou `.gif` |
 | `--format <mp4\|gif>` | Substitui o formato salvo no projeto. Precisa ser coerente com `--out` |
-| `--quality <medium\|good\|source>` | Tamanho de saída: `medium` é 720p, `good` é 1080p, `source` segue o menor clipe depois do corte da imagem, então nunca amplia. Um GIF também parte desse tamanho |
+| `--quality <medium\|good\|source>` | Tamanho de saída: `medium` é 720p, `good` é 1080p, `source` segue o menor clipe depois do corte da imagem, então nunca amplia. Só MP4: um GIF parte do tamanho de origem, como no app |
+| `--fps <24\|30\|60>` | Taxa de quadros do MP4 (padrão 60) |
 | `--gif-fps <15\|20\|25\|30>` | Taxa de quadros do GIF |
-| `--gif-size <medium\|large\|original>` | Limite de altura do GIF aplicado a esse tamanho: 720, 1080 ou nenhum |
+| `--gif-size <small\|medium\|large\|original>` | Limite de altura do GIF aplicado ao tamanho de origem: 480, 720, 1080 ou nenhum |
+| `--gif-loop`, `--no-gif-loop` | O GIF repete sem parar ou toca uma vez. Padrão: o do projeto |
 | `--auto-zoom` | Antes de renderizar, adiciona zooms nos cliques gravados, com o mesmo mecanismo dos [zooms automáticos do editor](/features/auto-zoom/). Os zooms existentes são mantidos, e os novos ficam afastados deles |
 | `--audio <file>` | Mixa um arquivo de narração (mp3, wav ou m4a) no MP4. Só MP4 |
 | `--audio-mode <mix\|replace>` | `mix` (padrão) mantém o áudio da gravação por baixo da narração, com ganho de 40%; `replace` o descarta |
 | `--audio-offset <seconds>` | Atraso antes de a narração começar (padrão 0) |
 | `--json` | Progresso e resultado em NDJSON no stdout |
 
-As exportações MP4 pela CLI são sempre **H.264 a 60 fps**. Não há opção de codec nem de taxa de quadros. A caixa de diálogo de [exportação](./export.md) do app para desktop também oferece 24 ou 30 fps.
+As exportações MP4 pela CLI são sempre **H.264**, a 60 fps, a menos que `--fps` diga outra coisa. Não há opção de codec.
 
 `--audio` atua depois da renderização: o fluxo de vídeo é copiado sem alteração, e uma nova faixa AAC é mixada e gravada sobre o mesmo arquivo de saída.
 
@@ -151,7 +159,7 @@ As exportações MP4 pela CLI são sempre **H.264 a 60 fps**. Não há opção d
 
 ### `openscreen captions` {#openscreen-captions}
 
-Transcreve o áudio do projeto no seu computador com o Whisper e depois grava anotações de legenda no arquivo de projeto. Nada é enviado, e o idioma é detectado automaticamente. A primeira execução baixa o modelo Whisper uma vez, cerca de 264 MB, como faz o app para desktop.
+Transcreve o áudio do projeto no seu computador com o Whisper e depois ativa as legendas do projeto, como faz o painel de legendas do editor. Nada é enviado, e o idioma é detectado automaticamente. A primeira execução baixa o modelo Whisper uma vez, cerca de 264 MB, como faz o app para desktop.
 
 ```bash
 openscreen captions demo.openscreen --min-words 2 --max-words 7
@@ -159,9 +167,14 @@ openscreen export demo.openscreen -o demo.mp4   # captions are burned into the v
 ```
 
 - `--min-words` e `--max-words` definem a quantidade de palavras por legenda. Cada um aceita de 1 a 12, o intervalo do editor. Padrões: 2 e 7.
-- Rodar o comando de novo substitui as legendas que ele adicionou antes. As anotações que você mesmo adicionou são mantidas.
+- As legendas são a transcrição desenhada sobre o vídeo, então no editor você muda o estilo, corrige e traduz essas legendas como quaisquer outras. Rodar o comando de novo mantém a transcrição e só define a quantidade de palavras por legenda.
+- O projeto é salvo no formato próprio do editor. Um script que edita o JSON do projeto como mostrado [abaixo](#example-an-automated-product-demo) faz isso antes de `captions`, e o `pack` ainda não lê esse formato.
 - O vídeo de tela do projeto precisa ter uma faixa de áudio, por exemplo de `record --mic`.
 - As legendas são embutidas na exportação. Não há saída em arquivo de legenda. Veja [Legendas](./captions.md).
+
+### `openscreen mcp` {#openscreen-mcp}
+
+Disponibiliza as ferramentas MCP do OpenScreen no stdin e no stdout, para um agente de código que o inicia: as ferramentas de edição, mais a gravação, a exportação e os quadros estáticos. Você não o executa por conta própria; quem executa é o seu agente, depois de configurado como mostra [Como deixar um agente fazer o vídeo inteiro](./ai-editing.md#letting-an-agent-make-the-whole-video).
 
 ### `openscreen pack` {#openscreen-pack}
 
@@ -231,10 +244,7 @@ Um script ou um agente de código pode produzir uma demo com legendas e zooms se
 # 1. Record 20 seconds of one window, with narration from the microphone
 openscreen record --window "MyProduct" --mic --duration 20 --project demo.openscreen --json
 
-# 2. Caption the narration on this machine
-openscreen captions demo.openscreen --json
-
-# 3. Add a manual zoom and a text label by editing the project JSON
+# 2. Add a manual zoom and a text label by editing the project JSON
 node -e '
   const fs = require("fs");
   const p = JSON.parse(fs.readFileSync("demo.openscreen", "utf8"));
@@ -247,11 +257,14 @@ node -e '
   fs.writeFileSync("demo.openscreen", JSON.stringify(p, null, 2));
 '
 
+# 3. Caption the narration on this machine (this saves the project in the editor's format)
+openscreen captions demo.openscreen --json
+
 # 4. Render, with automatic zooms added on the recorded clicks
 openscreen export demo.openscreen -o demo.mp4 --auto-zoom --json
 ```
 
-No passo 3, `depth` vai de 1 a 6 (1.25× a 5×; 3 é 1.8×), e `cx` e `cy` posicionam o centro do zoom como frações do quadro.
+No passo 2, `depth` vai de 1 a 6 (1.25× a 5×; 3 é 1.8×), e `cx` e `cy` posicionam o centro do zoom como frações do quadro.
 
 Para narrar com um mecanismo de conversão de texto em fala, grave sem `--mic` e mixe a narração na exportação. Qualquer mecanismo que gere mp3, wav ou m4a funciona; o exemplo usa o `say` do macOS:
 
@@ -278,14 +291,13 @@ Salve-o na mesma pasta do clipe. Sem telemetria do cursor, `--auto-zoom` não te
 
 - Todo comando inicia o Electron, que inicia o Chromium, então é preciso um servidor de exibição mesmo que nenhuma janela abra. Em uma máquina Linux sem tela, um servidor X virtual iniciado com `xvfb-run` cumpre esse papel.
 - `export` não captura nada, então funciona desse jeito, desde que haja um driver Vulkan: o compositor do Linux renderiza via Vulkan, e uma máquina sem GPU precisa de um driver por software, como o lavapipe do Mesa. O workflow de build Nix do projeto renderiza desse jeito um MP4 a partir de um clipe gerado, sob `xvfb-run` com lavapipe, em um runner Linux sem tela, e falha se nenhum MP4 for gerado.
-- `record` não funciona assim. Nesse mesmo runner, o Chromium não encontra nenhuma tela para capturar, e no Linux o seletor do portal precisa de uma pessoa de qualquer forma.
+- `record` não funciona assim. Nesse mesmo runner, o Chromium não encontra nenhuma tela para capturar, e no Linux/Wayland o seletor do portal precisa de uma pessoa de qualquer forma.
 
 ## Quando a CLI não é a ferramenta certa {#when-the-cli-is-not-the-right-tool}
 
-- **Você precisa gravar em um servidor** sem tela nem sessão de desktop. A gravação precisa de um desktop real, e no Linux alguém precisa responder ao seletor do portal a cada execução.
+- **Você precisa gravar em um servidor** sem tela nem sessão de desktop. A gravação precisa de um desktop real, e no Linux/Wayland alguém precisa responder ao seletor do portal a cada execução.
 - **Você precisa de uma API estável e versionada.** A CLI e o formato de projeto ainda podem mudar entre versões.
-- **Você precisa controlar codec, taxa de quadros ou bitrate pela linha de comando.** As exportações MP4 pela CLI são H.264 a 60 fps, e o bitrate do MP4 também não é ajustável no app.
-- **Você precisa da webcam em uma gravação por script.** `record` não tem opção de câmera.
+- **Você precisa controlar codec ou bitrate pela linha de comando.** As exportações MP4 pela CLI são H.264, e o bitrate do MP4 também não é ajustável no app.
 - **Você precisa de arquivos de legenda.** As legendas são apenas embutidas no vídeo.
 
 Para ver os mesmos passos na prática, no editor, consulte [Como fazer um vídeo de demonstração de produto](./guides/product-demo-video.md). As respostas sobre licença e uso da rede estão nas [Perguntas frequentes](./faq.md).
@@ -297,5 +309,6 @@ A CLI faz parte do [repositório do OpenScreen](https://github.com/getopenscreen
 - `electron/cli/args.ts`: o parser de argumentos e o texto de uso, com testes unitários em `args.test.ts`.
 - `electron/cli/cliMain.ts`: a inicialização sem janela, o protocolo de stdio, os sinais de parada e os códigos de saída.
 - `electron/cli/projectCommands.ts`: `pack` e `info`.
+- `electron/mcp/stdio-server.ts` e `electron/mcp/media-tools.ts`: `mcp`.
 - `src/cli/`: os executores em janela oculta de `record`, `sources`, `export` e `captions`.
 - `src/lib/cliContracts.ts`: os tipos de requisição e de resultado compartilhados pelos dois lados.

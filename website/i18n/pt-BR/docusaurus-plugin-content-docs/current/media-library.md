@@ -2,13 +2,12 @@
 id: media-library
 title: Biblioteca de mídia e clipes
 sidebar_position: 5
-description: "Gerencie fontes e clipes no OpenScreen: importe vídeos, recorte, corte a imagem, divida e reordene clipes na linha do tempo e defina o tamanho de saída."
+description: "Gerencie fontes e clipes no OpenScreen: importe vídeos, recorte, corte a imagem e reordene clipes na linha do tempo e defina o tamanho de saída."
 keywords:
   - biblioteca de mídia
   - clipes de vídeo
   - cortar vídeo
   - recortar vídeo
-  - dividir clipes
   - linha do tempo
 ---
 
@@ -36,7 +35,7 @@ A fileira de baixo da linha do tempo é a faixa de clipes. Cada clipe mostra a p
 - **Arraste para reordenar.** As regiões acima acompanham o clipe delas — um zoom que você colocou em um clipe continua nesse clipe quando ele é movido.
 - **Clique duplo** (ou o lápis em um clipe) abre **Editar clipe**: pontos de entrada/saída com um intervalo que pode ser percorrido, e um retângulo de corte com alças arrastáveis, campos numéricos X/Y/L/A e proporções predefinidas. O corte da imagem é por clipe.
 - **Excluir clipe** remove o clipe da linha do tempo; a fonte continua na biblioteca de mídia.
-- **Solte uma fonte sobre um clipe existente** e o OpenScreen pergunta onde ela entra: **Adicionar antes**, **Adicionar depois** ou **Dividir aqui e inserir** — que corta o clipe de destino no ponto em que ela foi solta e coloca a nova fonte no meio.
+- **Solte uma fonte de vídeo na fileira de clipes** para adicioná-la ao fim da linha do tempo e depois arraste-a para o lugar certo.
 
 Os clipes são sempre contíguos — sem lacunas, sem sobreposições. Remover ou reordenar um clipe fecha o espaço que ele deixaria na régua.
 
@@ -52,3 +51,5 @@ O controle **Formato** na aba **Composição** define a proporção do quadro; *
 - **Importar mídia** — abre o seletor de arquivos.
 
 **Abrir projeto** lista seus arquivos `.openscreen` recentes, com caixa de busca, navegação pelo teclado e a opção **Procurar arquivos…** como alternativa. Você também pode soltar um arquivo `.openscreen` no editor vazio.
+
+O ícone de lixeira na linha de um projeto o exclui após uma confirmação. As gravações dele são mantidas, a menos que você ative **Mover também as gravações para a Lixeira**: as tomadas da pasta de gravações do OpenScreen vão para a Lixeira do sistema, exceto as que outro projeto ainda usa, que a linha nomeia. Se a Lixeira recusar, como pode acontecer em alguns sistemas Linux e unidades, o OpenScreen pergunta antes de excluí-las permanentemente.

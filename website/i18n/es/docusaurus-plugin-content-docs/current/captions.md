@@ -38,13 +38,13 @@ En el panel **Transcripción** del inspector, haz clic en **Subtítulos**:
 | **Mostrar subtítulos** | Interruptor general para la vista previa y la exportación. |
 | **Idioma** | *Original (transcripción)* o cualquier capa de traducción que hayas generado. |
 | **Texto** | Fuente, tamaño, negrita, color del texto. |
-| **Fondo** | Activar/desactivar, color y opacidad de la placa que hay detrás del texto. |
+| **Fondo** | Placa **Ninguna**, **Oscura** o **Clara** detrás del texto, y su opacidad. |
 | **Posición** | **Abajo** o **Arriba**, con la distancia desde ese borde (0–50 % del cuadro); **Izquierda**, **Centro** o **Derecha**, con la distancia desde ese lado (0–25 %, ninguna para Centro). |
 | **Longitud de línea** | Mínimo y máximo de palabras por línea (1–12). Las líneas se llenan dentro de ese rango. |
 
 Todo lo de **Posición** se mide respecto al **cuadro exportado**, no respecto al video que contiene. Los subtítulos se quedan donde los pusiste cuando cambias el relleno, y pueden quedar sobre el área de relleno: pon la distancia vertical en 0 y el texto queda pegado al borde superior o inferior del cuadro. Los subtítulos largos crecen alejándose del borde al que están anclados: uno anclado abajo crece hacia arriba, y uno anclado arriba crece hacia abajo.
 
-El tamaño se expresa en píxeles sobre un cuadro de 1080 píxeles de alto y se escala con la salida real, así que los subtítulos se ven igual en 720p, en 1080p o a la resolución de origen. La vista previa y la exportación comparten el mismo código de diseño: lo que ves es lo que se incrusta. Los subtítulos solo existen incrustados: OpenScreen no escribe ningún archivo `.srt` ni `.vtt` aparte, así que quien vea el archivo no puede desactivarlos. La [comparativa de subtítulos locales](/features/captions/) menciona grabadores que sí escriben un archivo de subtítulos.
+El tamaño se expresa en píxeles sobre un cuadro de 1080 píxeles de alto y se escala con la salida real, así que los subtítulos se ven igual en 720p, en 1080p o a la resolución de origen. La vista previa y la exportación comparten el mismo código de diseño: lo que ves es lo que se incrusta. En el editor y en la CLI, los subtítulos solo existen incrustados: ninguno de los dos escribe un archivo `.srt` ni `.vtt` aparte, así que quien vea el archivo no puede desactivarlos. Un agente puede escribir uno con la herramienta `exportCaptions`, sincronizado con el video exportado ([Edición con IA](./ai-editing.md#letting-an-agent-make-the-whole-video)). La [comparativa de subtítulos locales](/features/captions/) menciona grabadores que sí escriben un archivo de subtítulos.
 
 ### Traducción {#translation}
 

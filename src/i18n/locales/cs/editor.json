@@ -49,6 +49,7 @@
 		"cameraCaptureUnavailable": "Kameru se nepodařilo otevřít. Nahrávání probíhá bez ní.",
 		"microphoneDefaulted": "Vybraný mikrofon se nepodařilo identifikovat. Nahrávání bude pokračovat s výchozím vstupem.",
 		"microphoneUnavailable": "Tato verze macOS neumí nahrávat mikrofon. Nahrávání probíhá bez něj.",
+		"restartFailed": "Novou nahrávku se nepodařilo spustit. Předchozí byla smazána.",
 		"permissionDenied": "Oprávnění k nahrávání odepřeno. Povolte prosím záznam obrazovky.",
 		"accessibilityAllowAndRetry": "Povolte přístup k usnadnění pro OpenScreen a poté znovu stiskněte tlačítko nahrávání pro zahájení odpočítávání.",
 		"cursorAccessibilityUnavailable": "Přístup k usnadnění není povolen. Nahrávání bude pokračovat, ale efekty kurzoru mohou být omezené. Pro plné efekty kurzoru jej povolte v Nastavení systému.",
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Vyberte oblast pro zkopírování jejích atributů",
 		"nothingToPaste": "Zatím nebyly zkopírovány žádné atributy",
 		"pasteAssetMissing": "Soubor této zvukové stopy není v tomto projektu",
+		"pasteEffectOverlap": "Tam už běží jiný efekt: vždy jen jeden efekt",
 		"kinds": {
 			"zoom": "Přiblížení",
 			"speed": "Rychlost",
@@ -140,7 +142,10 @@
 			"noScreensFound": "Žádné obrazovky nenalezeny",
 			"noWindowsFound": "Žádná okna nenalezena",
 			"cancel": "Zrušit"
-		}
+		},
+		"recordingsFolder": "Složka pro nahrávky",
+		"resetRecordingsFolder": "Obnovit výchozí",
+		"recordingsFolderFailed": "Přepnutí do této složky se nezdařilo"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Nejprve otevřete projekt",
@@ -163,6 +168,7 @@
 		"cpuBackendHint": "Běží na CPU: přibližně 2× pomalejší než na GPU",
 		"noTranscript": "Žádný přepis",
 		"regenerateAs": "Znovu generovat jako",
+		"namesAndTerms": "Jména a pojmy",
 		"auto": "Automaticky",
 		"regenerate": "Znovu generovat",
 		"regenerateTip": "Znovu generovat: znovu přepsat ve zvoleném jazyce",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Export selhal.",
 		"writingFile": "Zapisování souboru…",
 		"renderingFrames": "Renderování snímků",
+		"renderingGif": "Exportování GIF",
 		"framesEta": "{{current}} / {{total}} snímků · Zbývá {{eta}}s",
 		"preparingEncoder": "Příprava enkodéru…",
 		"close": "Zavřít",
@@ -209,7 +216,12 @@
 		"exportFailed": "Export selhal",
 		"failedToWriteFile": "Nepodařilo se zapsat soubor",
 		"qualityUpscaleWarning": "Zvýšení rozlišení",
-		"nothingToExport": "Není co exportovat, časová osa je prázdná."
+		"nothingToExport": "Není co exportovat, časová osa je prázdná.",
+		"validationFailed": "Exportované video se nepodařilo ověřit. Cílový soubor nebyl nahrazen. Zkuste export znovu.",
+		"noReadableFrames": "Nebyly exportovány žádné snímky videa. Před dalším exportem ověřte, že klipy obsahují čitelné video.",
+		"cameraEnded": "Klip {{clip}} nelze exportovat: video z kamery končí před začátkem klipu. Nahrajte kameru znovu nebo před exportem odstraňte její stopu.",
+		"cameraUnreadable": "Klip {{clip}} nelze exportovat: video z kamery nemá na začátku klipu čitelný snímek. Nahrajte kameru znovu nebo před exportem odstraňte její stopu.",
+		"screenUnreadable": "Klip {{clip}} nelze exportovat: video obrazovky nelze na začátku klipu přečíst. Před dalším exportem zkontrolujte nahrávku nebo upravte klip."
 	},
 	"inspector": {
 		"resetFocusPoint": "Obnovit bod zaostření",
@@ -223,7 +235,19 @@
 		"cropDescription": "Přeformátujte nahrávku: vyberte poměr stran a přibližte oblast, kterou chcete zachovat.",
 		"openCrop": "Otevřít oříznutí…",
 		"deleteRegion": "Smazat oblast",
-		"freehandRendersAsBox": "Při exportu je volně kreslený tvar pokryt svým ohraničujícím rámečkem: vždy překrytý, nikdy nepokrytý."
+		"freehandRendersAsBox": "Při exportu je volně kreslený tvar pokryt svým ohraničujícím rámečkem: vždy překrytý, nikdy nepokrytý.",
+		"effectError": "Na tomto počítači se nezkompiluje",
+		"effectTarget": "Platí pro",
+		"effectTargetImage": "Obraz",
+		"effectTargetText": "Texty",
+		"effectTargetBoth": "Obojí",
+		"effectCost": "Náročnost",
+		"effectTierLight": "Lehký",
+		"effectTierMedium": "Střední",
+		"effectTierHeavy": "Těžký",
+		"effectTierVeryHeavy": "Velmi těžký",
+		"effectCode": "Kód",
+		"copyEffectCode": "Kopírovat kód"
 	},
 	"chat": {
 		"changeProvider": "Změnit poskytovatele",
@@ -268,7 +292,7 @@
 			"subtitle": "Chat upravuje vaše video prostřednictvím komunikace s jazykovým modelem. Vyberte poskytovatele, kterému důvěřujete, a připojte API klíč pro začátek.",
 			"feature1": "Vystřihnout ticho, zkrátit pauzy, odstranit výplňová slova",
 			"feature2": "Přidat titulky, přiblížit kameru, generovat název",
-			"feature3": "Přepsat sekci, přeformulovat nebo rozdělit klip na žádost",
+			"feature3": "Přepsat sekci, přeformulovat nebo přeskládat klipy na žádost",
 			"cta": "Nastavit poskytovatele",
 			"disclaimer": "Přepis vašeho videa bude odeslán vámi zvolenému poskytovateli. Nic není sdíleno, dokud ho nepřipojíte."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Přepínání nebo vytváření relací",
 			"empty": "Zatím žádné konverzace.",
 			"msgsCount": "{{count}} zpráv · {{date}}"
-		}
+		},
+		"stop": "Zastavit",
+		"stopping": "Zastavování…",
+		"stopped": "Zastavili jste tento tah. Již provedené úpravy byly zachovány.",
+		"stopFailed": "Tah agenta se nepodařilo zastavit.",
+		"usageComplete": "{{tokens}} tokenů",
+		"usagePartial": "{{tokens}} známých tokenů · neúplné",
+		"usageUnavailable": "Využití tokenů není dostupné",
+		"usageCoverage": "Započítáno {{counted}} z {{calls}} volání modelu",
+		"usageInput": "Vstup: {{tokens}}",
+		"usageOutput": "Výstup: {{tokens}}",
+		"usageCachedInput": "Hlášený vstup z mezipaměti: {{tokens}}",
+		"usageCacheCreation": "Hlášený vstup pro vytvoření mezipaměti: {{tokens}}",
+		"usageReasoning": "Hlášený výstup uvažování: {{tokens}}",
+		"executionSteps": "Kroky provádění",
+		"stepStatus": {
+			"running": "Probíhá",
+			"succeeded": "Úspěch",
+			"failed": "Selhání",
+			"stopped": "Zastaveno"
+		},
+		"stepReasoning": "Uvažování"
 	},
 	"newProjectDialog": {
 		"title": "Nový projekt",
@@ -319,7 +364,15 @@
 		"openHint": "pro otevření",
 		"browseFiles": "Procházet soubory…",
 		"deleteProject": "Smazat projekt",
-		"confirmDelete": "Smazat tento projekt? Vaše nahrávky budou zachovány."
+		"confirmDelete": "Smazat tento projekt? Vaše nahrávky budou zachovány.",
+		"confirmDeleteProject": "Smazat tento projekt?",
+		"alsoTrash": "Přesunout také jeho nahrávky do koše ({{size}})",
+		"alsoRecycle": "Přesunout také jeho nahrávky do koše ({{size}})",
+		"recordingsKeptFor": "Nahrávky používané projektem {{projects}} zůstanou zachovány.",
+		"recordingsKeptUnreadable": "Některé projekty nešlo přečíst, proto nahrávky tohoto projektu zůstanou zachovány.",
+		"trashFailed": "Nahrávky se nepodařilo přesunout do koše. Smazat je trvale?",
+		"recycleFailed": "Nahrávky se nepodařilo přesunout do koše. Smazat je trvale?",
+		"deletePermanently": "Smazat trvale"
 	},
 	"editClipDialog": {
 		"title": "Upravit klip",
@@ -330,20 +383,14 @@
 		"duration": "Výsledná délka",
 		"reset": "Obnovit",
 		"apply": "Použít",
+		"rotation": "Otočení",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Otočit obraz vzhůru nohama, např. u kamery namontované obráceně",
 		"pickClipTitle": "Vyberte klip k úpravě",
 		"clipLabel": "Klip {{index}}",
 		"volume": "Hlasitost",
 		"mute": "Ztlumit"
-	},
-	"insertSourceDialog": {
-		"title": "Vložit zdroj",
-		"subtitle": "Kam umístit „{{assetLabel}}” na časové ose?",
-		"addBefore": "Přidat před",
-		"addBeforeDesc": "Vložit celý zdroj před cílový klip.",
-		"addAfter": "Přidat za",
-		"addAfterDesc": "Vložit celý zdroj za cílový klip.",
-		"split": "Rozdělit zde a vložit",
-		"splitDesc": "Rozdělit cílový klip v místě přetažení a vložit zdroj mezi ně."
 	},
 	"cropDialog": {
 		"subtitle": "Přetáhněte oblast nebo její úchyty pro úpravu plochy oříznutí"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Úsilí uvažování",
 		"apiKeyLabel": "API klíč",
 		"apiKeyHintStored": "Uloženo v safeStorage. Ponechte prázdné pro zachování stávajícího záznamu.",
-		"projectEditsLabel": "Úpravy projektu",
+		"projectEditsLabel": "Úpravy agentem",
 		"projectEditsHint": "Pokud je vypnuto, agent musí požádat před změnou časové osy. Úpravy lze vždy vrátit zpět.",
 		"allowAgentEdits": "Povolit agentovi úpravy projektu",
 		"disconnect": "Odpojit",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "MCP server",
-		"description": "Umožněte MCP klientům, které sami spouštíte, například Claude Code nebo Codex, používat nástroje pro úpravy s AI na projektu otevřeném v editoru. Přihlašují se vlastními účty; OpenScreen je nikdy nevidí.",
+		"description": "Umožněte MCP klientům, které sami spouštíte, například Claude Code nebo Codex, používat nástroje pro úpravy s AI na kterémkoli z vašich projektů, nejen na tom otevřeném v editoru. Přihlašují se vlastními účty; OpenScreen je nikdy nevidí.",
 		"enableLabel": "Server",
 		"enable": "Zapnout MCP server",
-		"editsLabel": "Úpravy projektu",
-		"allowEdits": "Povolit MCP klientům úpravy projektu",
-		"editsHint": "Ve výchozím stavu vypnuto: klienti mohou projekt číst a každá úprava, o kterou se pokusí, je odmítnuta. Po zapnutí se každá úprava hned uloží a lze ji vrátit zpět.",
+		"editsLabel": "Úpravy přes MCP",
+		"allowEdits": "Povolit MCP klientům upravovat vaše projekty, nahrávat a exportovat",
+		"editsHint": "Ve výchozím stavu vypnuto: klienti mohou vaše projekty číst a každá úprava, nahrávání nebo export, o které se pokusí, je odmítnuta. Po zapnutí se každá úprava hned uloží; úpravu projektu otevřeného v editoru lze tam vrátit zpět.",
 		"statusRunning": "Běží",
 		"statusOff": "Vypnuto",
 		"statusError": "Neběží",

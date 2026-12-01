@@ -10,32 +10,40 @@ const release = (...names: string[]): LatestRelease => ({
 	assets: names.map((name) => ({ name, url: `https://example.test/${name}`, size: 1 })),
 });
 
-// The asset list of v1.11.0, the release whose .dmg names the old patterns missed.
-const V1_11_0 = release(
-	"Openscreen-macOS-Apple-Silicon-1.11.0.dmg",
-	"Openscreen-macOS-Intel-1.11.0.dmg",
-	"Openscreen.Setup.1.11.0.exe",
-	"Openscreen-Linux-1.11.0.deb",
-	"Openscreen-Linux-1.11.0.rpm",
-	"Openscreen-Linux-1.11.0.pacman",
-	"Openscreen-Linux-1.11.0.AppImage",
-	"latest.yml",
+// The asset list of v2.1.0, updater files included: the first release with an arm64 installer.
+const V2_1_0 = release(
+	"latest-linux.yml",
 	"latest-mac.yml",
+	"latest.yml",
+	"Openscreen-Linux-2.1.0.AppImage",
+	"Openscreen-Linux-2.1.0.AppImage.zsync",
+	"Openscreen-Linux-2.1.0.deb",
+	"Openscreen-Linux-2.1.0.pacman",
+	"Openscreen-Linux-2.1.0.rpm",
+	"Openscreen-Mac-arm64-2.1.0.zip",
+	"Openscreen-Mac-x64-2.1.0.zip",
+	"Openscreen-macOS-Apple-Silicon-2.1.0.dmg",
+	"Openscreen-macOS-Intel-2.1.0.dmg",
+	"Openscreen.Setup.2.1.0-arm64.exe",
+	"Openscreen.Setup.2.1.0-arm64.exe.blockmap",
+	"Openscreen.Setup.2.1.0-x64.exe",
+	"Openscreen.Setup.2.1.0-x64.exe.blockmap",
 );
 
-test("each kind resolves to exactly one v1.11.0 asset", () => {
+test("each kind resolves to exactly one v2.1.0 asset", () => {
 	const expected: Record<AssetKind, string> = {
-		macArm: "Openscreen-macOS-Apple-Silicon-1.11.0.dmg",
-		macIntel: "Openscreen-macOS-Intel-1.11.0.dmg",
-		windows: "Openscreen.Setup.1.11.0.exe",
-		deb: "Openscreen-Linux-1.11.0.deb",
-		rpm: "Openscreen-Linux-1.11.0.rpm",
-		pacman: "Openscreen-Linux-1.11.0.pacman",
-		appImage: "Openscreen-Linux-1.11.0.AppImage",
+		macArm: "Openscreen-macOS-Apple-Silicon-2.1.0.dmg",
+		macIntel: "Openscreen-macOS-Intel-2.1.0.dmg",
+		windows: "Openscreen.Setup.2.1.0-x64.exe",
+		windowsArm: "Openscreen.Setup.2.1.0-arm64.exe",
+		deb: "Openscreen-Linux-2.1.0.deb",
+		rpm: "Openscreen-Linux-2.1.0.rpm",
+		pacman: "Openscreen-Linux-2.1.0.pacman",
+		appImage: "Openscreen-Linux-2.1.0.AppImage",
 	};
 	for (const kind of Object.keys(ASSET_PATTERNS) as AssetKind[]) {
-		assert.equal(findAsset(V1_11_0, kind)?.name, expected[kind], kind);
-		const matches = V1_11_0?.assets.filter((a) => ASSET_PATTERNS[kind].test(a.name)) ?? [];
+		assert.equal(findAsset(V2_1_0, kind)?.name, expected[kind], kind);
+		const matches = V2_1_0?.assets.filter((a) => ASSET_PATTERNS[kind].test(a.name)) ?? [];
 		assert.equal(matches.length, 1, `${kind} is ambiguous`);
 	}
 });

@@ -7,7 +7,7 @@
 		"addTrim": "트림 추가: 현재 시점에서 영상의 한 구간을 제거합니다",
 		"addAnnotation": "현재 시점에 텍스트, 화살표, 이미지 또는 블러 추가",
 		"addSpeed": "현재 시점에 속도 변경 추가",
-		"addCameraFullscreen": "전체 화면 카메라 추가: 현재 시점에 카메라를 전체 화면으로 표시합니다"
+		"addCameraFullscreen": "여기서 레이아웃 변경"
 	},
 	"hints": {
 		"pressZoom": "{{key}}를 눌러 줌 추가",
@@ -32,6 +32,15 @@
 		"emptyText": "빈 텍스트",
 		"cameraFullscreen": "전체 화면 카메라",
 		"cameraFullscreenItem": "전체 화면 카메라 {{index}}"
+	},
+	"trails": {
+		"zoomIn": "줌 인: 줌이 시작될 때까지 화면이 확대됩니다",
+		"zoomOut": "줌 아웃: 줌이 끝난 뒤 화면이 다시 축소됩니다",
+		"zoomInCut": "트림이 줌 인의 {{seconds}}초를 제거합니다. 내보내기는 컷 지점에서 건너뜁니다.",
+		"zoomOutCut": "트림이 줌 아웃의 {{seconds}}초를 제거합니다. 내보내기는 컷 지점에서 건너뜁니다.",
+		"zoomInJunction": "클립 연결 지점이 줌 인의 {{seconds}}초를 제거합니다. 내보내기는 연결 지점에서 건너뜁니다.",
+		"zoomOutJunction": "클립 연결 지점이 줌 아웃의 {{seconds}}초를 제거합니다. 내보내기는 연결 지점에서 건너뜁니다.",
+		"pan": "패닝: 화면이 바로 다음 줌으로 이동합니다"
 	},
 	"emptyState": {
 		"noVideo": "불러온 비디오 없음",
@@ -98,10 +107,34 @@
 		"importFileHint": "음악이나 오디오 파일 가져오기",
 		"recording": "녹음 중",
 		"recordingHint": "영상에 맞춰 말하세요 — 녹음하는 동안 재생됩니다",
+		"pause": "일시 정지",
+		"resume": "다시 시작",
+		"paused": "일시 정지됨",
+		"pausedHint": "녹음과 동영상이 일시 정지되었습니다. 다시 시작을 눌러 계속하세요.",
 		"stop": "중지",
 		"micDenied": "마이크 접근이 거부되었습니다",
 		"recordingUnavailable": "여기에서는 녹음할 수 없습니다",
+		"emptyRecording": "오디오가 녹음되지 않았습니다. 기기 설정에서 마이크를 확인한 후 다시 시도하세요.",
 		"saveFailed": "녹음을 저장하지 못했습니다",
 		"importFailed": "오디오 파일을 가져오지 못했습니다"
+	},
+	"tracks": {
+		"annotation": "주석 레이어 {{index}}",
+		"dragHint": "좌우로 드래그하여 시간을 이동합니다. 위아래로 드래그하여 레이어를 변경합니다. 위쪽 레이어가 앞에 표시됩니다."
+	},
+	"layouts": {
+		"title": "레이아웃",
+		"changeHere": "여기서 레이아웃 변경",
+		"wholeVideo": "전체 동영상",
+		"sharedSettings": "웹캠 설정 · 전체 동영상",
+		"fromUntil": "{{start}} ~ {{end}}",
+		"noCamera": "이 구간에는 웹캠이 없어 화면만 표시됩니다.",
+		"removeChange": "이 변경 삭제",
+		"moveBoundary": "{{time}}의 변경 이동",
+		"picture-in-picture": "화면 속 화면",
+		"dual-frame": "나란히",
+		"vertical-stack": "위 / 아래",
+		"camera-only": "카메라만",
+		"no-webcam": "화면만"
 	}
 }

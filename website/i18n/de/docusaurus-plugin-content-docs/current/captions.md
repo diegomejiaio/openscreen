@@ -38,13 +38,13 @@ Klicke im Tab **Transcript** des Inspektors auf **Captions**:
 | **Show captions** | Hauptschalter für Vorschau und Export. |
 | **Language** | *Original (transcript)* oder eine der Übersetzungsebenen, die du erzeugt hast. |
 | **Text** | Schrift, Größe, Fett, Textfarbe. |
-| **Background** | Ein/Aus, Farbe und Deckkraft der Fläche hinter dem Text. |
+| **Background** | Fläche **None**, **Dark** oder **Light** hinter dem Text, und ihre Deckkraft. |
 | **Position** | **Bottom** oder **Top**, mit dem Abstand von diesem Rand (0–50 % des Bildes); **Left**, **Center** oder **Right**, mit dem Abstand von dieser Seite (0–25 %, keiner bei Center). |
 | **Line length** | Mindest- und Höchstzahl an Wörtern pro Zeile (1–12). Die Zeilen werden innerhalb dieses Bereichs gefüllt. |
 
 Alles unter **Position** wird am **exportierten Bild** gemessen, nicht am Video darin. Untertitel bleiben an ihrem Platz, wenn du den Innenabstand änderst, und sie können im Randbereich sitzen: Setzt du den vertikalen Abstand auf 0, liegt der Text bündig am oberen oder unteren Bildrand. Lange Untertitel wachsen von dem Rand weg, an dem sie verankert sind: Ein Untertitel unten wächst nach oben, einer oben nach unten.
 
-Die Größe wird in Pixeln bei einem 1080 Pixel hohen Bild angegeben und skaliert mit der tatsächlichen Ausgabe, sodass Untertitel bei 720p, 1080p oder Quellauflösung gleich aussehen. Vorschau und Export nutzen denselben Layout-Code: Was du siehst, wird eingebrannt. Eingebrannt ist die einzige Form: OpenScreen schreibt keine separate `.srt`- oder `.vtt`-Datei, deshalb kann niemand, der das Video ansieht, die Untertitel ausschalten. [Lokale Untertitel im Vergleich](/features/captions/) nennt Rekorder, die eine Untertiteldatei schreiben.
+Die Größe wird in Pixeln bei einem 1080 Pixel hohen Bild angegeben und skaliert mit der tatsächlichen Ausgabe, sodass Untertitel bei 720p, 1080p oder Quellauflösung gleich aussehen. Vorschau und Export nutzen denselben Layout-Code: Was du siehst, wird eingebrannt. Im Editor und in der CLI ist eingebrannt die einzige Form: Keiner von beiden schreibt eine separate `.srt`- oder `.vtt`-Datei, deshalb kann niemand, der das Video ansieht, die Untertitel ausschalten. Ein Agent kann eine mit dem Werkzeug `exportCaptions` schreiben, getaktet auf das exportierte Video ([KI-Bearbeitung](./ai-editing.md#letting-an-agent-make-the-whole-video)). [Lokale Untertitel im Vergleich](/features/captions/) nennt Rekorder, die eine Untertiteldatei schreiben.
 
 ### Übersetzung {#translation}
 

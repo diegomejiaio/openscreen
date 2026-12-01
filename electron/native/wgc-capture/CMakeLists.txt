@@ -38,14 +38,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(wgc-capture
   src/audio_sample_utils.cpp
   src/audio_sample_utils.h
+  src/capture_session.h
   src/desktop_icon_cover.cpp
   src/desktop_icon_cover.h
   src/dpi_awareness.h
+  src/frame_slot_clock.h
   src/realtime_scheduling.h
   src/frame_visibility.cpp
   src/frame_visibility.h
   src/dshow_webcam_capture.cpp
   src/dshow_webcam_capture.h
+  src/dxgi_duplication_session.cpp
+  src/dxgi_duplication_session.h
   src/main.cpp
   src/mf_encoder.cpp
   src/mf_encoder.h
@@ -61,6 +65,8 @@ add_executable(wgc-capture
   src/webcam_format.cpp
   src/webcam_format.h
   src/webcam_capture.h
+  src/webcam_preview.h
+  src/webcam_preview_bitmap.h
   src/wgc_session.cpp
   src/wgc_session.h
 )
@@ -77,6 +83,7 @@ target_link_libraries(wgc-capture PRIVATE
   avrt
   d3d11
   dxgi
+  gdi32
   mf
   mfplat
   mfreadwrite
@@ -143,6 +150,7 @@ target_compile_definitions(webcam_format_test PRIVATE
 )
 
 target_compile_options(webcam_format_test PRIVATE /EHsc /W4 /utf-8)
+target_link_libraries(webcam_format_test PRIVATE strmiids)
 
 add_executable(frame_visibility_test
   src/frame_visibility.cpp
@@ -157,6 +165,19 @@ target_compile_definitions(frame_visibility_test PRIVATE
 )
 
 target_compile_options(frame_visibility_test PRIVATE /EHsc /W4 /utf-8)
+
+add_executable(frame_slot_clock_test
+  src/frame_slot_clock.h
+  src/frame_slot_clock_test.cpp
+)
+
+target_compile_definitions(frame_slot_clock_test PRIVATE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  _WIN32_WINNT=0x0A00
+)
+
+target_compile_options(frame_slot_clock_test PRIVATE /EHsc /W4 /utf-8)
 
 add_executable(webcam_snapshot_test
   src/dshow_webcam_capture.h
@@ -198,3 +219,9 @@ target_link_libraries(mf_encoder_color_test PRIVATE
   ole32
   propsys
 )
+
+add_executable(webcam_preview_bitmap_test
+  src/webcam_preview_bitmap.h
+  src/webcam_preview_bitmap_test.cpp
+)
+target_compile_options(webcam_preview_bitmap_test PRIVATE /EHsc /W4 /utf-8)

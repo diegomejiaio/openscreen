@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { DesktopCapturerSource, Rectangle } from "electron";
+import type { DesktopCapturerSource, Rectangle, WebContents } from "electron";
 import {
 	app,
 	BrowserWindow,
@@ -18,19 +18,26 @@ import {
 	shell,
 	systemPreferences,
 } from "electron";
+import { z } from "zod";
 import { DEFAULT_WEBCAM_QUALITY, type WebcamQualityId } from "../../src/hooks/webcamCaptureTarget";
 import {
 	type AxcutDocument,
 	isAxcutDocumentFile,
 	parseDocumentFile,
 } from "../../src/lib/ai-edition/schema";
+import type { ShaderEffectImageStore } from "../../src/lib/ai-edition/shaderEffects";
+import type { CliSourcesResult } from "../../src/lib/cliContracts";
+import { pickRecordingSource } from "../../src/lib/cliSourcePick";
+import { desktopSourceTimeoutMessage } from "../../src/lib/desktopSourceTimeout";
 import {
+	type NativeLinuxCaptureSource,
 	type NativeLinuxRecordingRequest,
 	portalCursorMode,
 } from "../../src/lib/nativeLinuxRecording";
 import {
 	collectMacCaptureExcludedWindowIds,
 	type NativeMacRecordingRequest,
+	updateMacPresenterOverlayState,
 } from "../../src/lib/nativeMacRecording";
 import type { NativeWindowsRecordingRequest } from "../../src/lib/nativeWindowsRecording";
 import {
@@ -43,14 +50,15 @@ import {
 	type RecordingSession,
 	type StoreRecordedSessionInput,
 } from "../../src/lib/recordingSession";
-import type {
-	CursorRecordingData,
-	CursorRecordingSample,
-	ProjectFileResult,
-	ProjectPathResult,
+import {
+	AI_EDITION_OPEN_PROJECT_CHANNEL,
+	type CursorRecordingData,
+	type ProjectFileResult,
+	type ProjectPathResult,
 } from "../../src/native/contracts";
 import {
 	compactSessionNow,
+	configureChatPersistence,
 	createSession,
 	deleteSession,
 	getSessionContextUsage,
@@ -65,32 +73,60 @@ import { DocumentService } from "../ai-edition/document-service";
 import { LlmConfigStore } from "../ai-edition/llm-config-store";
 import { StylePresetService } from "../ai-edition/style-preset-service";
 import { AppSettingsStore } from "../app-settings";
-import { isDiagnosticModeEnabled, mainLogBuffer } from "../diagnostics/main-log-buffer";
+import { writeFileReplacing } from "../atomic-rename";
+import { bringToFront } from "../bringToFront";
+import { CameraPreviewController } from "../cameraPreview";
+import { createRunnerHost } from "../cli/runnerHost";
+import { hideCountdownOverlay } from "../countdownOverlay";
+import { isDiagnosticModeEnabled, mainLogFile } from "../diagnostics/main-log-file";
+import { createZip } from "../diagnostics/zip";
 import { mainT } from "../i18n";
 import { getInstallChannel } from "../install-channel";
-import { RECORDINGS_DIR } from "../main";
+import {
+	DEFAULT_RECORDINGS_DIR,
+	getRecordingsDirInfo,
+	RECORDINGS_DIR,
+	setRecordingsDir,
+} from "../main";
+import { createAppRecorder, pickTakePrefs, takePrefs } from "../mcp/app-recorder";
 import { EditorDocumentHost } from "../mcp/editor-document-host";
+import { frameImages } from "../mcp/frame-images";
+import { openVideoInHiddenWindow } from "../mcp/hidden-video";
+import { NAMED_TAKE_NEEDS_SCREEN_ACCESS, namedTakeMayEnumerate } from "../mcp/macNamedTake";
 import { McpController } from "../mcp/mcp-controller";
 import { McpSettingsStore } from "../mcp/mcp-settings-store";
-import { type AudioPeaksResult, getAudioPeaks } from "../media/audioPeaks";
+import { createMediaTools, type MediaToolDeps, type RecordRequest } from "../mcp/media-tools";
+import { createToolRunner, type McpToolDeps } from "../mcp/openscreen-mcp-server";
+import { RecordingCompletion } from "../mcp/recording-completion";
+import { type AudioPeaksResult, getAudioPeaks, resolveFfmpeg } from "../media/audioPeaks";
 import {
 	readCursorRecordingFile as readCursorRecordingFileFrom,
 	readCursorSidecar,
 	readCursorTelemetryFile as readCursorTelemetryFileFrom,
 } from "../media/cursorSidecar";
+import { storeEffectImage } from "../media/effectImage";
 import { findMediaLinksByFingerprint, registerMediaLinks } from "../media/mediaLinksRegistry";
 import { relinkProjectMedia } from "../media/projectMediaRelinker";
+import {
+	DEFAULT_HOLD_SEC,
+	ensureStillClip,
+	IMAGE_EXTENSIONS,
+	isImagePath,
+	probeImageSize,
+} from "../media/stillClip";
 import { showOpenDialogOver, showSaveDialogOver } from "../messageBox";
 import {
+	isPortalCancelled,
 	type LinuxCaptureSourceKind,
 	LinuxNativeCaptureSession,
 } from "../native-bridge/capture/linuxNativeCaptureSession";
+import { compactCursorTelemetryPauseRanges } from "../native-bridge/cursor/recording/cursorPauseRanges";
 import { createCursorRecordingSession } from "../native-bridge/cursor/recording/factory";
 import {
 	isMacCursorHelperUnavailable,
 	requestMacCursorAccessibilityAccess,
 } from "../native-bridge/cursor/recording/macNativeCursorRecordingSession";
-import { findPipeWireCursorHelperPath } from "../native-bridge/cursor/recording/pipeWireCursorRecordingSession";
+import { findLinuxCaptureHelperPath } from "../native-bridge/cursor/recording/pipeWireCursorRecordingSession";
 import type { CursorRecordingSession } from "../native-bridge/cursor/recording/session";
 import { toHelperRect } from "../native-bridge/helperCoordinates";
 import {
@@ -101,11 +137,20 @@ import {
 	macSystemPickerEnabled,
 	markMacSystemPickerUnavailable,
 } from "../native-bridge/screen/macPickerSession";
+import { readMacScreenCaptureAccess } from "../native-bridge/screen/macScreenAccess";
 import { CompositorViewService } from "../native-bridge/services/compositorViewService";
 import { getMacPermissions, showPermissionsWindow } from "../permissions";
 import { scoreDeviceNameMatch } from "../recording/deviceNameMatching";
+import { recordingStorageProblem } from "../recording/diskSpaceCheck";
+import {
+	linuxCaptureBackend,
+	linuxPortalOwnsSources,
+	resetLinuxCaptureBackendProbe,
+	resolveX11CaptureSource,
+} from "../recording/linuxCaptureBackend";
 import {
 	describeSalvagedTake,
+	formatDuration,
 	nativeMacSalvageTarget,
 	salvageNativeMacCapture,
 } from "../recording/nativeMacCaptureSalvage";
@@ -119,13 +164,18 @@ import {
 	isSalvageableFragmentedCapture,
 	NATIVE_WINDOWS_SALVAGEABLE_OUTPUT_BYTES,
 	readMicrophoneDefaulted,
+	readMicrophoneNotFound,
 	readMicrophoneUnavailable,
 	readSecondaryWindowsApplied,
+	readSoftwareEncoderAdapters,
+	readStalledEncoderAdapter,
 	readWebcamFormat,
 	readWebcamUnavailable,
+	rememberSoftwareEncoderAdapter,
 	terminateNativeWindowsCapture,
 	waitForNativeWindowsCaptureStop,
 } from "../recording/nativeWindowsCaptureStop";
+import { removeEmptyCaptureOutput } from "../recording/removeEmptyCaptureOutput";
 import { patchWebmDurationOnDisk } from "../recording/webm-duration";
 import { reindexRecordingOnDisk } from "../recording/webm-seek-index";
 import {
@@ -139,6 +189,26 @@ import {
 	shouldEnumerateRecordingSources,
 	shouldPersistSelectedSource,
 } from "../recording-source-settings";
+import { getSttManager } from "../stt";
+import { countToolCall } from "../usage-ping";
+import { usesWaylandBackend } from "../wayland";
+import {
+	createCameraPreviewWindow,
+	createRunnerWindow,
+	getCameraPreviewWindow,
+	parkCameraPreviewWindow,
+	resizeCameraPreviewWindow,
+} from "../windows";
+import {
+	assertWindowsUpdateIdle,
+	isWindowsUpdatePending,
+	WINDOWS_UPDATE_PENDING_MESSAGE,
+} from "../windows-update";
+import {
+	createWindowsCameraPreviewMailbox,
+	watchWindowsCameraPreview,
+} from "../windowsCameraPreview";
+import { getSourcesByType, shouldEnumerateSourceTypesSeparately } from "./desktopSourceTypes";
 import { registerNativeBridgeHandlers } from "./nativeBridge";
 import { createNativeMacMidCaptureErrorWatch } from "./nativeMacMidCaptureErrorWatch";
 import { registerRecordingPrefsHandlers } from "./recordingPrefs";
@@ -161,9 +231,20 @@ const ALLOWED_IMPORT_VIDEO_EXTENSIONS = new Set([
 	".ts",
 ]);
 const PREVIEW_AUDIO_DIR = path.join(app.getPath("userData"), "preview-audio");
+/** Adapters whose hardware H.264 encoder stalled on stop (getopenscreen/openscreen#1544). */
+const WINDOWS_SOFTWARE_ENCODER_ADAPTERS_FILE = path.join(
+	app.getPath("userData"),
+	"windows-software-encoder-adapters.json",
+);
 // See the save-recorded-voiceover handler: an upper bound on renderer-supplied
 // bytes written to disk, well past any plausible take.
 const MAX_RECORDED_VOICEOVER_BYTES = 512 * 1024 * 1024;
+// The bundled click-sound samples, staged for the compositor, which reads audio by path and not
+// by renderer URL. These are the only names the staging handler accepts, and they match
+// HIT_FILES in src/lib/ai-edition/clickSound.ts.
+const CLICK_SOUND_DIR = path.join(app.getPath("userData"), "click-sfx");
+const CLICK_SOUND_HIT_FILES: string[] = ["click-down.wav", "click-up.wav"];
+const MAX_CLICK_HIT_BYTES = 4 * 1024 * 1024;
 const nativeMacCaptureEvents = new EventEmitter();
 
 // Enumeration walks every display and window and grabs a thumbnail of each, so it
@@ -191,6 +272,14 @@ function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise
 	]).finally(() => clearTimeout(timer)) as Promise<T>;
 }
 
+/** The copy an effect's image gets in the recordings folder, sized upright as a still's is. */
+const keepEffectImage: ShaderEffectImageStore = (file) =>
+	storeEffectImage(file, RECORDINGS_DIR, (image) => {
+		const ffmpeg = resolveFfmpeg();
+		if (!ffmpeg) throw new Error("OpenScreen found no ffmpeg to read the image with.");
+		return probeImageSize(ffmpeg, image);
+	});
+
 // Paths the user approved via file picker or project load (i.e. outside the default dirs).
 const approvedPaths = new Set<string>();
 
@@ -198,8 +287,13 @@ function approveFilePath(filePath: string): void {
 	approvedPaths.add(path.resolve(filePath));
 }
 
+// The default folder stays readable after the user picks another one: every take made
+// before the change, and the projects that use them, are still there.
+// ponytail: a custom folder left for another custom folder is not remembered. The editor's
+// own projects still open (they grant what they declare); a v2 project file outside it
+// does not. Keep a list of past folders if that ever matters.
 function getAllowedReadDirs(): string[] {
-	return [RECORDINGS_DIR];
+	return [RECORDINGS_DIR, DEFAULT_RECORDINGS_DIR];
 }
 
 function isPathWithinDir(filePath: string, dirPath: string): boolean {
@@ -244,6 +338,7 @@ const ALLOWED_IMPORT_AUDIO_EXTENSIONS = new Set([
 	".aac",
 	".flac",
 	".ogg",
+	".oga",
 	".opus",
 ]);
 
@@ -551,9 +646,9 @@ async function getApprovedProjectSession(
 		return null;
 	}
 
-	// Only auto-approve media within the project's dir or RECORDINGS_DIR, so a crafted
+	// Only auto-approve media within the project's dir or the recordings folders, so a crafted
 	// project file can't approve reads to arbitrary locations.
-	const trustedDirs = [RECORDINGS_DIR];
+	const trustedDirs = getAllowedReadDirs();
 	if (projectFilePath) {
 		trustedDirs.push(path.dirname(path.resolve(projectFilePath)));
 	}
@@ -836,16 +931,26 @@ const nativeMacCaptureExits = new WeakMap<ChildProcessWithoutNullStreams, Native
  */
 const nativeMacCaptureOutputs = new WeakMap<ChildProcessWithoutNullStreams, string>();
 /**
- * Why the last macOS take ended before it was stopped, keyed by the file it was
- * kept in. Handed to whatever opens that recording next — the editor or the CLI —
+ * What the user must hear about the last native take, keyed by the file it was kept
+ * in: why a macOS take ended before it was stopped, or that a Linux take lost its audio. Handed to whatever opens that recording next — the editor or the CLI —
  * because the HUD that ran the stop closes as the editor opens.
  */
-let nativeMacRecordingWarning: { screenVideoPath: string; message: string } | null = null;
+let nativeRecordingWarning: { screenVideoPath: string; message: string } | null = null;
+let nativeMacPresenterOverlay = { active: false, cameraInterrupted: false };
 /** True while stop-native-mac-recording runs: the take is ending on purpose. */
 let nativeMacStopInFlight = false;
-// Global frame of the region captured by the SCK helper (see getSelectedSourceBounds).
+// Global frame the macOS cursor is normalised against (see getSelectedSourceBounds).
+// Seeded from the source frame before the first sample, then replaced by the
+// helper's `recording-started.captureBounds` for a window take.
 let activeMacCaptureBounds: Rectangle | null = null;
 let linuxNativeCaptureSession: LinuxNativeCaptureSession | null = null;
+/**
+ * The Linux capture helper spawned last, kept after its take ends for Save Diagnostics'
+ * `helperOutput.linux`: the same "until the next take starts" lifetime as
+ * `nativeWindowsCaptureOutput`. A prepare that was cancelled counts, since its picker
+ * answer is what a report about it needs.
+ */
+let lastLinuxCaptureSession: LinuxNativeCaptureSession | null = null;
 let linuxNativeCaptureRecordingId: number | null = null;
 let linuxNativeCaptureCursorMode: CursorCaptureMode = "editable-overlay";
 /** What the portal granted for the running capture, for the tray's label. */
@@ -985,7 +1090,11 @@ function linuxSourceLabel(kind?: LinuxCaptureSourceKind): string {
 // threw `Cannot access 'RECORDINGS_DIR' before initialization` and the app died
 // before its first window. Every call site is already inside a handler, i.e.
 // long after both modules finished loading.
-const cursorSidecarOptions = () => ({ recordingsDir: RECORDINGS_DIR });
+//
+// The media-links registry stays in the DEFAULT folder whichever folder takes are written
+// to, here and at every other registry call: the links registered before the user picked
+// another folder must still be found after it.
+const cursorSidecarOptions = () => ({ recordingsDir: DEFAULT_RECORDINGS_DIR });
 
 const readCursorRecordingFile = (targetVideoPath: string) =>
 	readCursorRecordingFileFrom(targetVideoPath, cursorSidecarOptions());
@@ -1080,22 +1189,31 @@ function selectedSourceFromPick(
 	};
 }
 
+/** Legacy `window:` ids and a window chosen in Apple's picker. Display picks are not. */
+function isMacWindowCaptureSourceId(sourceId: string | null | undefined) {
+	return (
+		typeof sourceId === "string" &&
+		(sourceId.startsWith("window:") || sourceId.startsWith(`${MAC_PICKER_SOURCE_PREFIX}window:`))
+	);
+}
+
 function getSelectedSourceBounds() {
+	// A window take is normalised against the rect the helper is recording. That
+	// rect is seeded from the source frame before the first cursor sample and
+	// replaced by `recording-started.captureBounds`, the ScreenCaptureKit content
+	// rect. The picker's frame and the display bounds must not stay in charge for
+	// the take: either one leaves the pointer above the click (#1130).
+	if (isMacWindowCaptureSourceId(selectedSource?.id) && activeMacCaptureBounds) {
+		return activeMacCaptureBounds;
+	}
+
 	// A pick from Apple's picker carries its own frame; there is no desktopCapturer
-	// display to look up for it.
+	// display to look up for it. Display picks keep this frame for the whole take.
 	if (isMacPickerSourceId(selectedSource?.id)) {
 		const pick = macPickerSession?.getSelection();
 		if (pick) {
 			return pick.bounds;
 		}
-	}
-
-	// Single-window capture records only the window's region, not the whole display.
-	// Normalizing the cursor against display bounds leaves a fixed offset in the export,
-	// so prefer the helper-reported window frame when capturing a window.
-	const isWindowSource = selectedSource?.id?.startsWith("window:") === true;
-	if (isWindowSource && activeMacCaptureBounds) {
-		return activeMacCaptureBounds;
 	}
 
 	const cursor = screen.getCursorScreenPoint();
@@ -1349,7 +1467,7 @@ async function registerRecordingMediaLinks(
 			.access(cursorTelemetryPath, fsConstants.F_OK)
 			.then(() => true)
 			.catch(() => false);
-		await registerMediaLinks(RECORDINGS_DIR, screenVideoPath, {
+		await registerMediaLinks(DEFAULT_RECORDINGS_DIR, screenVideoPath, {
 			...(options.webcamVideoPath ? { webcamVideoPath: options.webcamVideoPath } : {}),
 			...(options.webcamVideoPath && Number.isFinite(options.webcamOffsetMs)
 				? { webcamOffsetMs: options.webcamOffsetMs }
@@ -1381,45 +1499,11 @@ function shiftPendingCursorTelemetry(offsetMs: number) {
 function compactPendingCursorTelemetryPauseRanges(
 	ranges: Array<{ startMs: number; endMs: number }>,
 ) {
-	if (!pendingCursorRecordingData || ranges.length === 0) {
-		return;
-	}
-
-	const normalizedRanges = ranges
-		.map((range) => ({
-			startMs: Math.max(0, Math.min(range.startMs, range.endMs)),
-			endMs: Math.max(0, Math.max(range.startMs, range.endMs)),
-		}))
-		.filter((range) => Number.isFinite(range.startMs) && Number.isFinite(range.endMs))
-		.filter((range) => range.endMs > range.startMs)
-		.sort((a, b) => a.startMs - b.startMs);
-
-	if (normalizedRanges.length === 0) {
-		return;
-	}
-
-	pendingCursorRecordingData = {
-		...pendingCursorRecordingData,
-		samples: pendingCursorRecordingData.samples
-			.map((sample) => {
-				let pausedBeforeSampleMs = 0;
-				for (const range of normalizedRanges) {
-					if (sample.timeMs >= range.startMs && sample.timeMs <= range.endMs) {
-						return null;
-					}
-					if (sample.timeMs > range.endMs) {
-						pausedBeforeSampleMs += range.endMs - range.startMs;
-					}
-				}
-
-				return {
-					...sample,
-					timeMs: Math.max(0, sample.timeMs - pausedBeforeSampleMs),
-				};
-			})
-			.filter((sample): sample is CursorRecordingSample => Boolean(sample))
-			.sort((a, b) => a.timeMs - b.timeMs),
-	};
+	if (!pendingCursorRecordingData) return;
+	pendingCursorRecordingData = compactCursorTelemetryPauseRanges(
+		pendingCursorRecordingData,
+		ranges,
+	);
 }
 
 function completeNativeMacCursorPauseRange(endMs = Date.now()) {
@@ -1599,8 +1683,16 @@ function tryParseNativeHelperEvent(line: string) {
 
 function dispatchNativeMacHelperEvent(event: Record<string, unknown>) {
 	const bounds = event.captureBounds as Rectangle | undefined;
-	if (bounds && bounds.width > 0 && bounds.height > 0) {
+	// Display takes never adopt this rect: their cursor stays on the display bounds.
+	// Adopting it there would move a capture whose alignment is already right.
+	if (
+		isMacWindowCaptureSourceId(selectedSource?.id) &&
+		bounds &&
+		bounds.width > 0 &&
+		bounds.height > 0
+	) {
 		activeMacCaptureBounds = bounds;
+		cursorRecordingSession?.updateCaptureBounds?.(bounds);
 	}
 	nativeMacCaptureEvents.emit("helper-event", event);
 }
@@ -1618,6 +1710,7 @@ function attachNativeMacCaptureOutputDrain(
 	proc: ChildProcessWithoutNullStreams,
 	onTakeEnded: () => void,
 	onSystemAudioUnavailable: () => void,
+	onPresenterOverlayChanged: (active: boolean) => void,
 ) {
 	let lineBuffer = "";
 	// Hooked here rather than on `nativeMacCaptureEvents`, which the start wait
@@ -1626,6 +1719,8 @@ function attachNativeMacCaptureOutputDrain(
 		() => nativeMacCaptureProcess === proc && !nativeMacStopInFlight,
 		onTakeEnded,
 		onSystemAudioUnavailable,
+		onPresenterOverlayChanged,
+		() => nativeMacCaptureProcess === proc,
 	);
 	const drain = (chunk: Buffer) => {
 		const text = chunk.toString();
@@ -1681,8 +1776,12 @@ function attachNativeMacCaptureOutputDrain(
 	});
 }
 
+/**
+ * Resolves with the helper's own stamp of its first appended frame: the file's t=0, and
+ * so the instant the HUD timer counts from (#901). Null from a helper that sends none.
+ */
 function waitForNativeMacCaptureStart(proc: ChildProcessWithoutNullStreams) {
-	return new Promise<void>((resolve, reject) => {
+	return new Promise<number | null>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			cleanup();
 			reject(new Error("Timed out waiting for native macOS capture to start"));
@@ -1691,7 +1790,11 @@ function waitForNativeMacCaptureStart(proc: ChildProcessWithoutNullStreams) {
 		const inspect = (event: Record<string, unknown>) => {
 			if (event.event === "recording-started") {
 				cleanup();
-				resolve();
+				resolve(
+					typeof event.timestampMs === "number" && Number.isFinite(event.timestampMs)
+						? event.timestampMs
+						: null,
+				);
 				return;
 			}
 			if (event.event === "error") {
@@ -1827,7 +1930,7 @@ async function resolveMediaLinksForVideo(videoPath: string): Promise<{
 	if (session?.webcamVideoPath || hasCursorTelemetry) {
 		// Opportunistic backfill so the link survives a later move even if this
 		// recording predates the registry, or if its sidecar doesn't travel with it.
-		await registerMediaLinks(RECORDINGS_DIR, videoPath, {
+		await registerMediaLinks(DEFAULT_RECORDINGS_DIR, videoPath, {
 			...(session?.webcamVideoPath ? { webcamVideoPath: session.webcamVideoPath } : {}),
 			...(session?.webcamVideoPath && Number.isFinite(session.webcamOffsetMs)
 				? { webcamOffsetMs: session.webcamOffsetMs }
@@ -1848,12 +1951,12 @@ async function resolveMediaLinksForVideo(videoPath: string): Promise<{
 	}
 
 	try {
-		const links = await findMediaLinksByFingerprint(RECORDINGS_DIR, videoPath);
+		const links = await findMediaLinksByFingerprint(DEFAULT_RECORDINGS_DIR, videoPath);
 		if (links?.webcamVideoPath || links?.cursorTelemetryPath) {
 			let webcamVideoPath = links.webcamVideoPath;
 			if (webcamVideoPath && !isPathAllowed(webcamVideoPath)) {
 				webcamVideoPath =
-					(await approveReadableVideoPath(webcamVideoPath, [RECORDINGS_DIR])) ?? undefined;
+					(await approveReadableVideoPath(webcamVideoPath, getAllowedReadDirs())) ?? undefined;
 			}
 			return {
 				...(webcamVideoPath ? { webcamVideoPath, webcamOffsetMs: links.webcamOffsetMs ?? 0 } : {}),
@@ -1869,10 +1972,11 @@ async function resolveMediaLinksForVideo(videoPath: string): Promise<{
 }
 
 /**
- * Writes the diagnostic bundle a bug report needs: app/OS facts, the native
- * helpers' raw stdout/stderr (which is where `[stop-timing]` and
- * `encoder-selection` land — see nativeWindowsCaptureStop.ts), and the main
- * process's own recent console output. Shared by the renderer's IPC call and
+ * Writes the diagnostic bundle a bug report needs, as a `.zip`: `diagnostic.json` with
+ * app/OS facts, the native helpers' raw stdout/stderr (which is where `[stop-timing]` and
+ * `encoder-selection` land — see nativeWindowsCaptureStop.ts) and the tail of the main
+ * process's log, next to that log's files whole (`main.log`, and `main.old.log` once it
+ * has rotated), which reach back into earlier launches. Shared by the renderer's IPC call and
  * the menu/tray "Save Diagnostics" entry point in main.ts, which has no
  * renderer-side `projectState`/`logs` to offer and does not need to.
  */
@@ -1884,14 +1988,17 @@ export async function exportDiagnosticFile(payload: {
 }) {
 	const { filePath, canceled } = await dialog.showSaveDialog({
 		title: "Save Diagnostic File",
-		defaultPath: `openscreen-diagnostic-${Date.now()}.json`,
-		filters: [{ name: "JSON", extensions: ["json"] }],
+		defaultPath: `openscreen-diagnostic-${Date.now()}.zip`,
+		filters: [{ name: "ZIP", extensions: ["zip"] }],
 	});
 
 	if (canceled || !filePath) return { success: false, canceled: true };
 
 	const HELPER_OUTPUT_MAX_BYTES = 64 * 1024;
+	const MAIN_PROCESS_LOGS_MAX_BYTES = 256 * 1024;
 	const tail = (s: string, max: number) => (s.length <= max ? s : s.slice(s.length - max));
+	// Read before `logFileError` below, so a failed read is reported in the same bundle.
+	const logFiles = mainLogFile.readFiles();
 
 	const diagnostic = {
 		timestamp: new Date().toISOString(),
@@ -1915,12 +2022,16 @@ export async function exportDiagnosticFile(payload: {
 		helperOutput: {
 			windows: tail(nativeWindowsCaptureOutput, HELPER_OUTPUT_MAX_BYTES),
 			mac: tail(nativeMacCaptureOutput, HELPER_OUTPUT_MAX_BYTES),
+			linux: tail(lastLinuxCaptureSession?.helperOutput ?? "", HELPER_OUTPUT_MAX_BYTES),
 		},
-		mainProcessLogs: mainLogBuffer.snapshot(),
+		mainProcessLogs: mainLogFile.readTail(MAIN_PROCESS_LOGS_MAX_BYTES),
+		logFile: mainLogFile.filePath,
+		logFileError: mainLogFile.lastError,
 	};
 
 	try {
-		await fs.writeFile(filePath, JSON.stringify(diagnostic, null, 2), "utf-8");
+		const json = Buffer.from(JSON.stringify(diagnostic, null, 2), "utf-8");
+		await fs.writeFile(filePath, createZip([{ name: "diagnostic.json", data: json }, ...logFiles]));
 		return { success: true, path: filePath };
 	} catch (error) {
 		console.error("Failed to write diagnostic file:", error);
@@ -1937,9 +2048,33 @@ export function registerIpcHandlers(
 	getSourceSelectorWindow: () => BrowserWindow | null,
 	getNotesWindow: () => BrowserWindow | null,
 	getCountdownOverlayWindow?: () => BrowserWindow | null,
-	onRecordingStateChange?: (recording: boolean, sourceName: string) => void,
+	onRecordingStateChange?: (recording: boolean, sourceName: string, preparing?: boolean) => void,
 	_switchToHud?: () => void,
+	/** The editor holds changes it has not saved (main.ts): an MCP take would close it. */
+	editorHasUnsavedChanges?: () => boolean,
 ) {
+	/** The HUD is recording a take, the user's or an MCP client's. Set by `setAppRecording` only. */
+	let appRecording = false;
+	const recordingCompletion = new RecordingCompletion();
+	/**
+	 * Every start and stop of a take goes through here: the browser path's `set-recording-state`
+	 * and the native paths, which start and stop in this process. The MCP recorder waits on it
+	 * for a client's take to start, and the tray shows it. A native path that called
+	 * `onRecordingStateChange` itself left the MCP recorder waiting on a take already running.
+	 */
+	const setAppRecording = (
+		recording: boolean,
+		sourceName: string,
+		recordingId?: number,
+		preparing = false,
+	) => {
+		if (recording && !preparing && recordingId !== undefined)
+			recordingCompletion.started(recordingId);
+		appRecording = recording;
+		if (!recording && !preparing) cameraPreview.setCaptureAllowed(true);
+		if (!preparing) mcpAppRecorder.recordingChanged(recording, recordingId);
+		onRecordingStateChange?.(recording, sourceName, preparing);
+	};
 	const appSettings = new AppSettingsStore(app.getPath("userData"));
 	const broadcastSelectedSource = (source: SelectedSource | null) => {
 		for (const window of BrowserWindow.getAllWindows()) {
@@ -1964,7 +2099,9 @@ export function registerIpcHandlers(
 		clipboard.writeText(text);
 	});
 
-	ipcMain.handle("get-sources", async (_, opts) => {
+	/** The sources the pickers list, in their order: the in-app MCP server's startRecording
+	 *  picks from the same list its listSources shows. */
+	async function getSourcesForPickers(opts: Electron.SourcesOptions) {
 		// desktopCapturer.getSources can never settle where the GL stack cannot be
 		// reached -- a container, a CI runner, a host whose ANGLE fails to
 		// initialise. Bounded here rather than per-caller because every caller has
@@ -1973,21 +2110,21 @@ export function registerIpcHandlers(
 		// await it, and a renderer-side race would only stop *waiting* while this
 		// keeps running and its reply goes to nobody. Rejecting is what turns an
 		// indefinite spinner into the pickers' existing error branch.
-		// How long it actually took, under the existing diagnostic flag. The bound
-		// above turned an indefinite hang into a named failure, which is where the
-		// open question starts rather than ends: on a headless runner `openscreen
-		// sources` gets an answer within 20s four times in five while `record` --
-		// the same call with the same options -- exceeds 30s every time. A duration
-		// on both paths is what tells those apart; a threshold alone cannot.
+		// How long it actually took, under the existing diagnostic flag. That
+		// duration is what showed the headless hang (#462) to be bimodal -- ~17ms
+		// or never -- and so not a threshold problem; see desktopSourceTypes.ts.
 		const startedAt = Date.now();
 		const diagnostic = isDiagnosticModeEnabled();
 		let sources: Awaited<ReturnType<typeof desktopCapturer.getSources>>;
 		try {
 			sources = await withDeadline(
-				desktopCapturer.getSources(opts),
+				getSourcesByType(
+					opts,
+					(typeOpts) => desktopCapturer.getSources(typeOpts),
+					shouldEnumerateSourceTypesSeparately(process.platform, process.env),
+				),
 				GET_SOURCES_TIMEOUT_MS,
-				`Desktop source enumeration did not return within ${GET_SOURCES_TIMEOUT_MS}ms. ` +
-					"This usually means the display or GPU stack cannot be reached — check that a display server is available.",
+				desktopSourceTimeoutMessage(GET_SOURCES_TIMEOUT_MS),
 			);
 		} catch (error) {
 			if (diagnostic) {
@@ -2026,7 +2163,13 @@ export function registerIpcHandlers(
 				appSettings.getSnapshot().lastSource,
 				process.platform,
 				sources,
-				{ waylandPortal: process.platform === "linux" && Boolean(findPipeWireCursorHelperPath()) },
+				{
+					waylandPortal: await linuxPortalOwnsSources(
+						process.platform,
+						findLinuxCaptureHelperPath(),
+						process.env,
+					),
+				},
 			);
 			if (restored) {
 				selectedSource = {
@@ -2047,7 +2190,8 @@ export function registerIpcHandlers(
 			thumbnail: source.thumbnail ? source.thumbnail.toDataURL() : null,
 			appIcon: source.appIcon ? source.appIcon.toDataURL() : null,
 		}));
-	});
+	}
+	ipcMain.handle("get-sources", (_, opts) => getSourcesForPickers(opts));
 
 	const selectSourceContext: SelectSourceContext<DesktopCapturerSource> = {
 		generation: selectSourceGeneration,
@@ -2062,37 +2206,37 @@ export function registerIpcHandlers(
 		},
 	};
 
-	ipcMain.handle(
-		"select-source",
-		async (_, source: SelectedSource, options?: { persist?: boolean }) => {
-			const next = await selectSourceWithOwnership(
-				selectSourceContext,
-				{ id: source.id, name: source.name, display_id: source.display_id },
-				options,
-				{
-					getSources: () =>
-						desktopCapturer.getSources({
-							types: ["screen", "window"],
-							thumbnailSize: { width: 0, height: 0 },
-							fetchWindowIcons: true,
-						}),
-					persist: (live) => {
-						appSettings.setLastSource(
-							describeRecordingSource(process.platform, live as Required<SelectedSource>),
-						);
-					},
-					broadcast: broadcastSelectedSource,
-					shouldPersist: shouldPersistSelectedSource,
+	async function selectSource(source: SelectedSource, options?: { persist?: boolean }) {
+		const next = await selectSourceWithOwnership(
+			selectSourceContext,
+			{ id: source.id, name: source.name, display_id: source.display_id },
+			options,
+			{
+				getSources: () =>
+					desktopCapturer.getSources({
+						types: ["screen", "window"],
+						thumbnailSize: { width: 0, height: 0 },
+						fetchWindowIcons: true,
+					}),
+				persist: (live) => {
+					appSettings.setLastSource(
+						describeRecordingSource(process.platform, live as Required<SelectedSource>),
+					);
 				},
-			);
-			if (next) {
-				const sourceSelectorWin = getSourceSelectorWindow();
-				if (sourceSelectorWin) {
-					sourceSelectorWin.close();
-				}
+				broadcast: broadcastSelectedSource,
+				shouldPersist: shouldPersistSelectedSource,
+			},
+		);
+		if (next) {
+			const sourceSelectorWin = getSourceSelectorWindow();
+			if (sourceSelectorWin) {
+				sourceSelectorWin.close();
 			}
-			return next;
-		},
+		}
+		return next;
+	}
+	ipcMain.handle("select-source", (_, source: SelectedSource, options?: { persist?: boolean }) =>
+		selectSource(source, options),
 	);
 
 	/**
@@ -2100,7 +2244,8 @@ export function registerIpcHandlers(
 	 * pick would record them unless the picker is told to leave them out.
 	 */
 	function macPickerExcludedWindowIds() {
-		const appWindowSourceIds = [getMainWindow(), getNotesWindow()]
+		ensureMacCameraPreviewWindow();
+		const appWindowSourceIds = [getMainWindow(), getNotesWindow(), getCameraPreviewWindow()]
 			.filter((window): window is BrowserWindow => !!window && !window.isDestroyed())
 			.map((window) => window.getMediaSourceId());
 		return collectMacCaptureExcludedWindowIds(appWindowSourceIds);
@@ -2116,6 +2261,10 @@ export function registerIpcHandlers(
 		const hud = getMainWindow();
 		const hideHud = !!hud && !hud.isDestroyed() && hud.isVisible();
 		if (hideHud) {
+			// Logged both ways: until the picker answers, this window (the HUD, or the editor in
+			// Record mode) is off screen, and a report that stops at this line says the answer
+			// never came (#1021).
+			console.info("[mac-picker] hiding the main window until the picker answers");
 			hud.hide();
 		}
 		let pick: MacPickerSelection | null;
@@ -2127,6 +2276,7 @@ export function registerIpcHandlers(
 		} finally {
 			if (hideHud && !hud.isDestroyed()) {
 				hud.showInactive();
+				console.info("[mac-picker] showing the main window again");
 			}
 		}
 		if (!pick) {
@@ -2167,7 +2317,7 @@ export function registerIpcHandlers(
 
 	ipcMain.handle("get-selected-source", async () => {
 		const previousSelectedSource = selectedSource;
-		if (process.platform === "linux" && findPipeWireCursorHelperPath()) {
+		if (await linuxPortalOwnsSources(process.platform, findLinuxCaptureHelperPath(), process.env)) {
 			selectedSource = null;
 			selectedDesktopSource = null;
 			if (!sameSelectedSource(previousSelectedSource, null)) {
@@ -2245,7 +2395,7 @@ export function registerIpcHandlers(
 		return selectedSource;
 	});
 
-	registerRecordingPrefsHandlers(
+	const recordingPrefs = registerRecordingPrefsHandlers(
 		defaultRecordingPrefs,
 		getMainWindow,
 		() => BrowserWindow.getAllWindows(),
@@ -2269,6 +2419,57 @@ export function registerIpcHandlers(
 			}
 		},
 	);
+
+	// Asked before every take starts. A disk that fills up mid-take used to be found only
+	// when the take was saved, and the take was lost with it.
+	ipcMain.handle("check-recording-storage", async () => {
+		if (isWindowsUpdatePending()) {
+			return { success: false, error: WINDOWS_UPDATE_PENDING_MESSAGE };
+		}
+		const problem = await recordingStorageProblem(RECORDINGS_DIR);
+		if (!problem) return { success: true };
+		if (problem.kind === "unavailable") {
+			return {
+				success: false,
+				error: mainT("dialogs", "recording.folderUnavailable", { path: RECORDINGS_DIR }),
+			};
+		}
+		const availableMb = Math.max(0, Math.floor(problem.availableBytes / (1024 * 1024)));
+		return {
+			success: false,
+			error: mainT("dialogs", "recording.lowDiskSpace", { availableMb }),
+		};
+	});
+
+	ipcMain.handle("get-recordings-dir", () => getRecordingsDirInfo());
+
+	// The folder comes from the native picker, never from the renderer: everything in it
+	// becomes readable through the media handlers.
+	ipcMain.handle("choose-recordings-dir", async (event) => {
+		const result = await showOpenDialogOver(BrowserWindow.fromWebContents(event.sender), {
+			title: mainT("dialogs", "fileDialogs.selectRecordingsFolder"),
+			defaultPath: RECORDINGS_DIR,
+			properties: ["openDirectory", "createDirectory"],
+		});
+		if (result.canceled || result.filePaths.length === 0) {
+			return { success: false, canceled: true };
+		}
+		try {
+			return { success: true, path: await setRecordingsDir(result.filePaths[0]) };
+		} catch (error) {
+			console.error("Failed to switch recordings folder:", error);
+			return { success: false, message: String(error) };
+		}
+	});
+
+	ipcMain.handle("reset-recordings-dir", async () => {
+		try {
+			return { success: true, path: await setRecordingsDir(null) };
+		} catch (error) {
+			console.error("Failed to reset recordings folder:", error);
+			return { success: false, message: String(error) };
+		}
+	});
 
 	ipcMain.handle("request-camera-access", async () => {
 		if (process.platform !== "darwin") {
@@ -2333,8 +2534,15 @@ export function registerIpcHandlers(
 		return access;
 	});
 
+	/** The selection the direct X11 backend records; the portal path takes none. */
+	async function linuxX11Source(): Promise<{ source?: NativeLinuxCaptureSource }> {
+		const helperPath = findLinuxCaptureHelperPath();
+		if (!helperPath || (await linuxCaptureBackend(helperPath, process.env)) !== "x11") return {};
+		return { source: resolveX11CaptureSource(selectedSource, screen.getAllDisplays()) };
+	}
+
 	ipcMain.handle("open-source-selector", async () => {
-		// Nothing to open on Linux WHEN THE NATIVE HELPER IS THERE. The selector's
+		// Nothing to open on Wayland WHEN THE NATIVE HELPER IS THERE. The selector's
 		// own `desktopCapturer.getSources()` raises a portal dialog — a SECOND
 		// one, for a session that is thrown away — and whatever it returns cannot
 		// reach the helper, because `SelectSources` has no parameter naming a
@@ -2343,7 +2551,7 @@ export function registerIpcHandlers(
 		// Without the helper the recorder falls back to Chromium's capture, which
 		// DOES consume a source id, so the picker has to stay reachable there or
 		// that path could never start.
-		if (process.platform === "linux" && findPipeWireCursorHelperPath()) {
+		if (await linuxPortalOwnsSources(process.platform, findLinuxCaptureHelperPath(), process.env)) {
 			return { opened: false, reason: "portal-owns-selection" };
 		}
 
@@ -2376,10 +2584,62 @@ export function registerIpcHandlers(
 		return { opened: true };
 	});
 
+	const cameraPreview = new CameraPreviewController(
+		createCameraPreviewWindow,
+		resizeCameraPreviewWindow,
+		usesWaylandBackend(process.platform, app.commandLine, process.env)
+			? parkCameraPreviewWindow
+			: undefined,
+		(owner) => BrowserWindow.fromWebContents(owner),
+	);
+	// destroy() bypasses the preview close-to-hide handler during application shutdown.
+	app.on("before-quit", () => cameraPreview.dispose());
+	function ensureMacCameraPreviewWindow() {
+		const hud = getMainWindow();
+		if (
+			process.platform === "darwin" &&
+			hud &&
+			!hud.isDestroyed() &&
+			new URL(hud.webContents.getURL()).searchParams.get("windowType") === "hud-overlay"
+		) {
+			cameraPreview.ensure(hud.webContents);
+		}
+	}
+	ipcMain.handle("camera-preview:configure", (event, enabled: unknown, visible: unknown) => {
+		if (
+			event.sender !== getMainWindow()?.webContents ||
+			new URL(event.sender.getURL()).searchParams.get("windowType") !== "hud-overlay"
+		)
+			return;
+		cameraPreview.configure(event.sender, enabled === true, visible === true);
+	});
+	ipcMain.handle("camera-preview:prepare-capture", (event) => {
+		if (process.platform === "linux" && event.sender === getMainWindow()?.webContents) {
+			return cameraPreview.prepareCapture();
+		}
+	});
+	ipcMain.handle("camera-preview:restore-capture", (event, token: unknown) => {
+		if (
+			process.platform === "linux" &&
+			event.sender === getMainWindow()?.webContents &&
+			!appRecording &&
+			!linuxNativeCaptureSession
+		) {
+			cameraPreview.restoreCapture(token);
+		}
+	});
+	ipcMain.handle("camera-preview:frame", (event, jpeg: unknown, aspectRatio: unknown) =>
+		cameraPreview.frame(event.sender, jpeg, aspectRatio),
+	);
+	ipcMain.handle("camera-preview:hide", (event) => cameraPreview.hide(event.sender));
+	ipcMain.handle("camera-preview:resize", (event, diameter: unknown) =>
+		cameraPreview.resize(event.sender, diameter),
+	);
+
 	ipcMain.handle("open-notes", async () => {
-		const notesSelectorWin = getNotesWindow();
-		if (notesSelectorWin) {
-			notesSelectorWin.focus();
+		const notesWindow = getNotesWindow();
+		if (notesWindow) {
+			bringToFront(notesWindow);
 			return { opened: true };
 		}
 
@@ -2399,7 +2659,9 @@ export function registerIpcHandlers(
 		return { success: true };
 	});
 
-	ipcMain.handle("start-new-recording", () => {
+	/** The editor's Record button: over to the HUD, which starts the take by itself. */
+	function startNewRecording() {
+		assertWindowsUpdateIdle();
 		_switchToHud?.();
 		const hudWindow = getMainWindow();
 		if (hudWindow && !hudWindow.isDestroyed()) {
@@ -2410,10 +2672,17 @@ export function registerIpcHandlers(
 				sendAutoStart();
 			}
 		}
+	}
+	ipcMain.handle("start-new-recording", () => {
+		startNewRecording();
 		return { success: true };
 	});
 
+	// Counts the countdowns that showed the overlay, so a Linux hide still waiting on its cleared
+	// frame can tell that a newer countdown has taken the overlay over (`countdownOverlay.ts`).
+	let countdownOverlayShows = 0;
 	ipcMain.handle("countdown-overlay-show", async (_, value: number, runId: number) => {
+		countdownOverlayShows += 1;
 		const overlayWindow = getCountdownOverlayWindow?.() ?? createCountdownOverlayWindow();
 		if (overlayWindow.isDestroyed()) {
 			return;
@@ -2443,14 +2712,19 @@ export function registerIpcHandlers(
 		overlayWindow.webContents.send("countdown-overlay-value", value, runId);
 	});
 
-	ipcMain.handle("countdown-overlay-hide", (_, runId: number) => {
+	// Resolves once the overlay is hidden, and the renderer starts the take only then: on Linux
+	// that is after a frame without the digit has been painted, so the capture cannot record it.
+	ipcMain.handle("countdown-overlay-hide", async (_, runId: number) => {
 		const overlayWindow = getCountdownOverlayWindow?.();
 		if (!overlayWindow || overlayWindow.isDestroyed()) {
 			return;
 		}
 
-		overlayWindow.webContents.send("countdown-overlay-value", null, runId);
-		overlayWindow.hide();
+		const showsAtHide = countdownOverlayShows;
+		await hideCountdownOverlay(overlayWindow, runId, {
+			platform: process.platform,
+			isSuperseded: () => countdownOverlayShows !== showsAtHide,
+		});
 	});
 
 	ipcMain.handle("is-native-windows-capture-available", async () => {
@@ -2480,9 +2754,14 @@ export function registerIpcHandlers(
 			return { success: true, available: false, reason: "unsupported-platform" };
 		}
 
-		const helperPath = findPipeWireCursorHelperPath();
+		const helperPath = findLinuxCaptureHelperPath();
 		return helperPath
-			? { success: true, available: true, helperPath }
+			? {
+					success: true,
+					available: true,
+					helperPath,
+					backend: await linuxCaptureBackend(helperPath, process.env),
+				}
 			: { success: true, available: false, reason: "missing-helper" };
 	});
 
@@ -2508,8 +2787,15 @@ export function registerIpcHandlers(
 			preparingLinuxCaptureToken = token;
 
 			try {
-				if (!findPipeWireCursorHelperPath()) {
+				const helperPath = findLinuxCaptureHelperPath();
+				if (!helperPath) {
 					return { success: false, reason: "missing-helper" };
+				}
+				// A prepare only raises the portal's picker ahead of the countdown. Direct X11
+				// has none, and a helper spawned now would record the source selected now
+				// rather than the one selected when the take starts.
+				if ((await linuxCaptureBackend(helperPath, process.env)) === "x11") {
+					return { success: false, reason: "no-portal-picker" };
 				}
 				const recordingId =
 					typeof request?.recordingId === "number" && Number.isFinite(request.recordingId)
@@ -2539,7 +2825,9 @@ export function registerIpcHandlers(
 					maxCursorSamples: MAX_CURSOR_SAMPLES,
 					deferStart: true,
 				});
+				lastLinuxCaptureSession = session;
 
+				cameraPreview.setCaptureAllowed(false);
 				await session.start();
 				// The picker is up now. No timeout: a human is reading a dialog.
 				await session.waitUntilSourceSelected();
@@ -2553,6 +2841,7 @@ export function registerIpcHandlers(
 				}
 				preparingLinuxCaptureToken = null;
 
+				cameraPreview.setCaptureAllowed(session.grantedSourceKind === "window");
 				preparedLinuxCapture = { session, outputPath, request };
 				return {
 					success: true,
@@ -2561,7 +2850,21 @@ export function registerIpcHandlers(
 				};
 			} catch (error) {
 				console.warn("Could not prepare the native Linux capture:", error);
-				discardPreparedLinuxCapture("prepare failed");
+				// The portal may have come or gone since the probe.
+				resetLinuxCaptureBackendProbe();
+				// A newer prepare or take owns the session and the preview suspension now:
+				// a stale failure must not discard the one or lift the other.
+				const superseded =
+					(preparingLinuxCaptureToken !== null && preparingLinuxCaptureToken !== token) ||
+					preparedLinuxCapture !== null ||
+					linuxNativeCaptureSession !== null;
+				if (!superseded) {
+					discardPreparedLinuxCapture("prepare failed");
+					cameraPreview.setCaptureAllowed(true);
+				}
+				// The renderer drops the whole start on this one: falling back to a
+				// normal start would count down and raise the picker a second time.
+				if (isPortalCancelled(error)) return { success: false, reason: "portal-cancelled" };
 				return { success: false, error: String(error) };
 			}
 		},
@@ -2570,12 +2873,14 @@ export function registerIpcHandlers(
 	/** Drops a prepared session, e.g. when the countdown was cancelled. */
 	ipcMain.handle("cancel-native-linux-prepare", async () => {
 		discardPreparedLinuxCapture("cancelled by the renderer");
+		if (!linuxNativeCaptureSession && !appRecording) cameraPreview.setCaptureAllowed(true);
 		return { success: true };
 	});
 
 	ipcMain.handle(
 		"start-native-linux-recording",
 		async (_, request: NativeLinuxRecordingRequest) => {
+			let outputPath: string | null = null;
 			try {
 				if (process.platform !== "linux") {
 					return { success: false, error: "Native Linux capture requires Linux." };
@@ -2583,7 +2888,7 @@ export function registerIpcHandlers(
 				if (linuxNativeCaptureSession) {
 					return { success: false, error: "Native Linux capture is already running." };
 				}
-				if (!findPipeWireCursorHelperPath()) {
+				if (!findLinuxCaptureHelperPath()) {
 					return { success: false, error: "Native Linux capture helper is not available." };
 				}
 
@@ -2591,7 +2896,7 @@ export function registerIpcHandlers(
 					typeof request?.recordingId === "number" && Number.isFinite(request.recordingId)
 						? request.recordingId
 						: Date.now();
-				const outputPath = path.join(RECORDINGS_DIR, `${RECORDING_FILE_PREFIX}${recordingId}.mp4`);
+				outputPath = path.join(RECORDINGS_DIR, `${RECORDING_FILE_PREFIX}${recordingId}.mp4`);
 				const cursorCaptureMode =
 					normalizeCursorCaptureMode(request?.cursor?.mode) ?? "editable-overlay";
 
@@ -2606,6 +2911,7 @@ export function registerIpcHandlers(
 				const session =
 					prepared ??
 					new LinuxNativeCaptureSession({
+						...(await linuxX11Source()),
 						outputPath,
 						cursorMode: portalCursorMode(cursorCaptureMode),
 						fps: request.video.fps,
@@ -2621,7 +2927,11 @@ export function registerIpcHandlers(
 							},
 						},
 						maxCursorSamples: MAX_CURSOR_SAMPLES,
+						// Held until `arm()` below, which waits for the picker to leave the
+						// screen: with no countdown in between (Restart), frame 0 showed it.
+						deferStart: true,
 					});
+				lastLinuxCaptureSession = session;
 
 				console.info("[native-linux] starting capture", {
 					outputPath,
@@ -2632,35 +2942,54 @@ export function registerIpcHandlers(
 				});
 
 				if (!prepared) {
+					cameraPreview.setCaptureAllowed(false);
 					await session.start();
 					// Blocks until the user answers the portal picker, which has no
 					// upper bound. On this path the countdown has already run.
 					await session.waitUntilSourceSelected();
 				}
+				cameraPreview.setCaptureAllowed(session.grantedSourceKind === "window");
 				// Idempotent, and a no-op for a session that was not deferred.
 				session.arm();
 				await session.waitUntilCapturing();
 
 				linuxNativeCaptureSession = session;
 				linuxNativeCaptureRecordingId = recordingId;
-				linuxNativeCaptureCursorMode = cursorCaptureMode;
+				// A helper that dies mid-take drives the renderer's own stop, as on macOS:
+				// the HUD stops counting and the editor opens on what was recorded.
+				session.onInterrupted = () => {
+					const hudWindow = getMainWindow();
+					if (hudWindow && !hudWindow.isDestroyed()) {
+						hudWindow.webContents.send("stop-recording-from-tray");
+					}
+				};
+				// The portal may lack EMBEDDED and get METADATA instead (#1357): the
+				// pointer is then not in the pixels, so the editor has to draw it.
+				linuxNativeCaptureCursorMode =
+					session.cursorMode === "metadata" ? "editable-overlay" : cursorCaptureMode;
 
 				// The portal's answer, not an in-app selection — on Wayland there
 				// is none to have. This used to read `selectedSource || { name:
 				// "Screen" }`, so the tray confidently displayed the name of a
 				// window the capture had never been told about.
 				linuxNativeCaptureSourceLabel = linuxSourceLabel(session.grantedSourceKind);
-				if (onRecordingStateChange) {
-					onRecordingStateChange(true, linuxNativeCaptureSourceLabel);
-				}
+				setAppRecording(true, linuxNativeCaptureSourceLabel, recordingId);
 
 				return { success: true, recordingId, path: outputPath };
 			} catch (error) {
 				console.error("Failed to start native Linux recording:", error);
+				resetLinuxCaptureBackendProbe();
+				cameraPreview.setCaptureAllowed(true);
 				linuxNativeCaptureSession = null;
 				linuxNativeCaptureRecordingId = null;
 				linuxNativeCaptureCursorMode = "editable-overlay";
-				return { success: false, error: String(error) };
+				// The helper opens its mp4 on the first frame, before it reports capture
+				// started, so an encoder that failed there leaves it empty.
+				if (outputPath) {
+					await removeEmptyCaptureOutput(outputPath);
+				}
+				if (isPortalCancelled(error)) return { success: false, cancelled: true };
+				return { success: false, error: error instanceof Error ? error.message : String(error) };
 			}
 		},
 	);
@@ -2701,7 +3030,33 @@ export function registerIpcHandlers(
 				return { success: true, discarded: true };
 			}
 
-			const result = await session.stop();
+			let result: Awaited<ReturnType<LinuxNativeCaptureSession["stop"]>>;
+			try {
+				result = await session.stop();
+			} catch (error) {
+				// A Stop the user asked for fails as before, with the helper's reason.
+				if (!session.interrupted) {
+					throw error;
+				}
+				// The raw reason is in the log; the user is told what happened to the take.
+				console.error("Failed to stop native Linux recording:", error);
+				return { success: false, error: mainT("dialogs", "recording.captureLost") };
+			}
+			// Worded here, never from the helper's text (its warnings are diagnostics).
+			result.warning =
+				[
+					result.interrupted
+						? mainT("dialogs", "recording.captureInterrupted", {
+								duration: formatDuration(result.durationMs / 1000),
+							})
+						: undefined,
+					result.audioLost ? mainT("dialogs", "recording.audioLost") : undefined,
+				]
+					.filter(Boolean)
+					.join("\n\n") || undefined;
+			nativeRecordingWarning = result.warning
+				? { screenVideoPath: result.path, message: result.warning }
+				: null;
 
 			// The helper collects cursor samples itself, from the same portal
 			// session that produced the pixels, so there is no separate sampler
@@ -2742,6 +3097,7 @@ export function registerIpcHandlers(
 				success: true,
 				path: result.path,
 				session: session_,
+				...(result.warning ? { warning: result.warning } : {}),
 				message: "Native Linux recording session stored successfully",
 			};
 		} catch (error) {
@@ -2753,15 +3109,18 @@ export function registerIpcHandlers(
 			linuxNativeCaptureCursorMode = "editable-overlay";
 			const stoppedLabel = linuxNativeCaptureSourceLabel ?? linuxSourceLabel();
 			linuxNativeCaptureSourceLabel = null;
-			if (onRecordingStateChange) {
-				onRecordingStateChange(false, stoppedLabel);
-			}
+			setAppRecording(false, stoppedLabel);
 		}
 	});
 
 	ipcMain.handle(
 		"start-native-windows-recording",
 		async (_, request: NativeWindowsRecordingRequest) => {
+			if (isWindowsUpdatePending()) {
+				return { success: false, error: WINDOWS_UPDATE_PENDING_MESSAGE };
+			}
+			let startReserved = false;
+			let mailbox: Awaited<ReturnType<typeof createWindowsCameraPreviewMailbox>> | undefined;
 			try {
 				if (!isWindowsGraphicsCaptureOsSupported()) {
 					return {
@@ -2821,10 +3180,16 @@ export function registerIpcHandlers(
 					request.preferSoftwareEncoder === true ||
 					envPreferSoftwareEncoder === "true" ||
 					envPreferSoftwareEncoder === "1";
+				if (request.webcam.enabled)
+					mailbox = await createWindowsCameraPreviewMailbox(app.getPath("temp"));
 				const config = {
+					webcamPreviewPath: mailbox?.file,
 					schemaVersion: 2,
 					recordingId,
 					preferSoftwareEncoder,
+					softwareEncoderAdapters: (
+						await readSoftwareEncoderAdapters(WINDOWS_SOFTWARE_ENCODER_ADAPTERS_FILE)
+					).join("\n"),
 					outputPath,
 					sourceType: request.source.type,
 					sourceId: request.source.sourceId,
@@ -2890,6 +3255,13 @@ export function registerIpcHandlers(
 					outputPath,
 				});
 
+				assertWindowsUpdateIdle();
+				if (appRecording || nativeWindowsCaptureProcess) {
+					return { success: false, error: "Native Windows capture is already running." };
+				}
+				// Reserve startup before cursor/helper awaits without reporting a started take.
+				startReserved = true;
+				setAppRecording(true, selectedSource?.name ?? "Screen", undefined, true);
 				await fs.mkdir(RECORDINGS_DIR, { recursive: true });
 				nativeWindowsCaptureOutput = "";
 				nativeWindowsCaptureTargetPath = outputPath;
@@ -2914,11 +3286,27 @@ export function registerIpcHandlers(
 					pendingCursorRecordingData = null;
 				}
 
+				assertWindowsUpdateIdle();
 				const proc = spawn(helperPath, [JSON.stringify(config)], {
 					cwd: RECORDINGS_DIR,
 					stdio: ["pipe", "pipe", "pipe"],
 					windowsHide: true,
 				});
+				if (mailbox) {
+					const activeMailbox = mailbox;
+					const hud = getMainWindow();
+					const stopPreview = watchWindowsCameraPreview(activeMailbox.file, (jpeg, ratio) => {
+						// A helper the take has let go of may still be alive: never relay its frames.
+						if (proc !== nativeWindowsCaptureProcess) return stopPreview();
+						if (hud && !hud.isDestroyed()) cameraPreview.frame(hud.webContents, jpeg, ratio);
+					});
+					proc.once("close", () => {
+						stopPreview();
+						void activeMailbox
+							.remove()
+							.catch((error: unknown) => console.warn("Could not remove camera preview:", error));
+					});
+				}
 				nativeWindowsCaptureProcess = proc;
 				nativeWindowsCaptureDrainCleanup = attachNativeWindowsCaptureOutputDrain(proc);
 				console.info("[native-wgc] helper spawned", { pid: proc.pid });
@@ -2945,9 +3333,7 @@ export function registerIpcHandlers(
 				});
 
 				const source = selectedSource || { name: "Screen" };
-				if (onRecordingStateChange) {
-					onRecordingStateChange(true, source.name);
-				}
+				setAppRecording(true, source.name, recordingId);
 
 				// Reported at start, not at stop: the helper decides the camera is a
 				// lost cause during its own init — before it announces "Recording
@@ -2988,11 +3374,28 @@ export function registerIpcHandlers(
 					microphoneDefaulted,
 				};
 			} catch (error) {
+				if (mailbox && !nativeWindowsCaptureProcess) await mailbox.remove().catch(() => undefined);
 				console.error("Failed to start native Windows recording:", error);
-				nativeWindowsCaptureProcess?.kill();
+				if (!startReserved) return { success: false, error: String(error) };
+				const failedProc = nativeWindowsCaptureProcess;
+				const failedOutputPaths = [
+					nativeWindowsCaptureTargetPath,
+					nativeWindowsCaptureWebcamTargetPath,
+				];
 				detachNativeWindowsCaptureOutputDrain();
 				resetNativeWindowsCaptureState();
+				// Awaited, not just killed: a helper still alive holds its mp4 open, and
+				// the empty one it created could not be removed below.
+				if (failedProc) {
+					await terminateNativeWindowsCapture(failedProc).catch(() => false);
+				}
+				for (const outputPath of failedOutputPaths) {
+					if (outputPath) {
+						await removeEmptyCaptureOutput(outputPath);
+					}
+				}
 				await stopCursorRecording();
+				setAppRecording(false, selectedSource?.name ?? "Screen");
 				return { success: false, error: String(error) };
 			}
 		},
@@ -3025,6 +3428,7 @@ export function registerIpcHandlers(
 				normalizeCursorCaptureMode(request.cursor?.mode) ?? "editable-overlay";
 			// A source from Apple's picker records through the session that holds the pick,
 			// and needs no Screen Recording grant -- so nothing here may go near one.
+			ensureMacCameraPreviewWindow();
 			const pickerSession = isMacPickerSourceId(request.source.sourceId) ? macPickerSession : null;
 			// Normally caught by `get-selected-source` first; this is the last word (#965).
 			pickerSession?.forgetSelectionUnlessExcluding(macPickerExcludedWindowIds());
@@ -3065,11 +3469,14 @@ export function registerIpcHandlers(
 					? (screen.getAllDisplays().find((display) => display.id === request.source.displayId) ??
 						null)
 					: getSelectedDisplay();
+			// Drop the previous take before this lookup. A window with no frame of its
+			// own would otherwise seed the cursor from that take's capture rect.
+			activeMacCaptureBounds = null;
 			const bounds =
 				pick?.bounds ?? request.source.bounds ?? sourceDisplay?.bounds ?? getSelectedSourceBounds();
 			const captureExcludedWindowSourceIds: string[] = [];
 			if (request.source.type === "display") {
-				for (const window of [getMainWindow(), getNotesWindow()]) {
+				for (const window of [getMainWindow(), getNotesWindow(), getCameraPreviewWindow()]) {
 					if (window && !window.isDestroyed()) {
 						captureExcludedWindowSourceIds.push(window.getMediaSourceId());
 					}
@@ -3127,8 +3534,16 @@ export function registerIpcHandlers(
 			nativeMacPauseRanges = [];
 			nativeMacIsPaused = false;
 			nativeMacStopInFlight = false;
-			nativeMacRecordingWarning = null;
-			activeMacCaptureBounds = null;
+			nativeRecordingWarning = null;
+			nativeMacPresenterOverlay = { active: false, cameraInterrupted: false };
+			// Before the cursor session samples. A legacy window otherwise normalises
+			// its opening samples against the display, and a picker window would keep
+			// the picker's frame after the helper has reported the content rect it is
+			// actually recording (#1130). Display takes stay unset, so the display
+			// bounds remain authoritative.
+			if (isMacWindowCaptureSourceId(selectedSource?.id) && bounds.width > 0 && bounds.height > 0) {
+				activeMacCaptureBounds = bounds;
+			}
 
 			const cursorStartTimeMs = Date.now();
 			if (cursorCaptureMode === "editable-overlay") {
@@ -3162,10 +3577,23 @@ export function registerIpcHandlers(
 						hudWindow.webContents.send("native-mac-system-audio-unavailable");
 					}
 				},
+				(active) => {
+					nativeMacPresenterOverlay = updateMacPresenterOverlayState(
+						nativeMacPresenterOverlay,
+						active,
+						request.webcam.enabled,
+					);
+					const hudWindow = getMainWindow();
+					if (hudWindow && !hudWindow.isDestroyed()) {
+						hudWindow.webContents.send("native-mac-presenter-overlay-changed", {
+							recordingId,
+							...nativeMacPresenterOverlay,
+						});
+					}
+				},
 			);
 
-			await waitForNativeMacCaptureStart(proc);
-			const captureStartedAtMs = Date.now();
+			const captureStartedAtMs = (await waitForNativeMacCaptureStart(proc)) ?? Date.now();
 			const microphoneDefaulted =
 				request.audio.microphone.enabled && readMicrophoneDefaulted(nativeMacCaptureOutput);
 			if (microphoneDefaulted) {
@@ -3185,26 +3613,33 @@ export function registerIpcHandlers(
 					{ macOS: process.getSystemVersion() },
 				);
 			}
+			const microphoneNotFound =
+				request.audio.microphone.enabled && readMicrophoneNotFound(nativeMacCaptureOutput);
+			if (microphoneNotFound) {
+				console.warn("[native-sck] recording without the microphone; macOS lists no audio input");
+			}
 			nativeMacCursorOffsetMs =
 				cursorCaptureMode === "editable-overlay"
 					? Math.max(0, captureStartedAtMs - cursorStartTimeMs)
 					: 0;
 
 			const source = selectedSource || { name: "Screen" };
-			if (onRecordingStateChange) {
-				onRecordingStateChange(true, source.name);
-			}
+			setAppRecording(true, source.name, recordingId);
 
 			return {
 				success: true,
 				recordingId,
 				path: outputPath,
 				helperPath,
+				startedAtMs: captureStartedAtMs,
+				presenterOverlay: { ...nativeMacPresenterOverlay },
 				microphoneDefaulted,
 				microphoneUnavailable,
+				microphoneNotFound,
 			};
 		} catch (error) {
 			console.error("Failed to start native macOS recording:", error);
+			const failedOutputPath = nativeMacCaptureTargetPath;
 			nativeMacCaptureProcess?.kill();
 			nativeMacCaptureProcess = null;
 			nativeMacCaptureTargetPath = null;
@@ -3215,6 +3650,9 @@ export function registerIpcHandlers(
 			nativeMacPauseStartedAtMs = null;
 			nativeMacPauseRanges = [];
 			nativeMacIsPaused = false;
+			if (failedOutputPath) {
+				await removeEmptyCaptureOutput(failedOutputPath);
+			}
 			await stopCursorRecording();
 			return { success: false, error: error instanceof Error ? error.message : String(error) };
 		}
@@ -3349,9 +3787,7 @@ export function registerIpcHandlers(
 				// leaving the handle set would make every later recording fail
 				// with "already running" against a process nobody can stop.
 				resetNativeWindowsCaptureState();
-				if (onRecordingStateChange) {
-					onRecordingStateChange(false, (selectedSource || { name: "Screen" }).name);
-				}
+				setAppRecording(false, (selectedSource || { name: "Screen" }).name);
 			}
 		}
 
@@ -3371,6 +3807,13 @@ export function registerIpcHandlers(
 				console.warn("[native-wgc] stop command channel was already closed");
 			}
 			const stopResult = await stopPromise;
+			const stalledEncoderAdapter = readStalledEncoderAdapter(nativeWindowsCaptureOutput);
+			if (stalledEncoderAdapter) {
+				await rememberSoftwareEncoderAdapter(
+					WINDOWS_SOFTWARE_ENCODER_ADAPTERS_FILE,
+					stalledEncoderAdapter,
+				);
+			}
 			if (!stopResult.ok) {
 				console.error("[native-wgc] stop failed", {
 					reason: stopResult.reason,
@@ -3511,9 +3954,7 @@ export function registerIpcHandlers(
 		} finally {
 			resetNativeWindowsCaptureState();
 			const source = selectedSource || { name: "Screen" };
-			if (onRecordingStateChange) {
-				onRecordingStateChange(false, source.name);
-			}
+			setAppRecording(false, source.name);
 		}
 	});
 
@@ -3607,7 +4048,12 @@ export function registerIpcHandlers(
 					truncatedBytes: salvage.truncatedBytes,
 				});
 			}
-			nativeMacRecordingWarning = warning ? { screenVideoPath, message: warning } : null;
+			if (nativeMacPresenterOverlay.cameraInterrupted) {
+				warning = [warning, mainT("common", "presenterOverlay.interruptedDescription")]
+					.filter(Boolean)
+					.join("\n\n");
+			}
+			nativeRecordingWarning = warning ? { screenVideoPath, message: warning } : null;
 
 			// A recovered take most often follows a disk that filled up, and these writes
 			// go to the same volume. The video is already safe on disk, so for a recovered
@@ -3678,9 +4124,7 @@ export function registerIpcHandlers(
 			nativeMacIsPaused = false;
 			activeMacCaptureBounds = null;
 			const source = selectedSource || { name: "Screen" };
-			if (onRecordingStateChange) {
-				onRecordingStateChange(false, source.name);
-			}
+			setAppRecording(false, source.name);
 		}
 	});
 
@@ -3987,7 +4431,22 @@ export function registerIpcHandlers(
 
 	ipcMain.handle(
 		"set-recording-state",
-		async (_, recording: boolean, recordingId?: number, cursorCaptureMode?: CursorCaptureMode) => {
+		async (
+			_,
+			recording: boolean,
+			recordingId?: number,
+			cursorCaptureMode?: CursorCaptureMode,
+			reserveOnly?: boolean,
+		) => {
+			if (recording && isWindowsUpdatePending()) {
+				return { success: false, error: WINDOWS_UPDATE_PENDING_MESSAGE };
+			}
+			const source = selectedSource || { name: "Screen" };
+			if (recording) {
+				// Claim the take synchronously, before cursor setup yields to an updater.
+				setAppRecording(recording, source.name, undefined, true);
+				if (reserveOnly) return { success: true };
+			}
 			const normalizedCursorCaptureMode =
 				normalizeCursorCaptureMode(cursorCaptureMode) ?? "editable-overlay";
 			if (recording && normalizedCursorCaptureMode === "editable-overlay") {
@@ -3996,10 +4455,8 @@ export function registerIpcHandlers(
 				await stopCursorRecording();
 			}
 
-			const source = selectedSource || { name: "Screen" };
-			if (onRecordingStateChange) {
-				onRecordingStateChange(recording, source.name);
-			}
+			setAppRecording(recording, source.name, recordingId);
+			return { success: true };
 		},
 	);
 
@@ -4103,13 +4560,15 @@ export function registerIpcHandlers(
 				return { success: false, message: "Invalid path" };
 			}
 			const lower = filePath.toLowerCase();
-			if (!lower.endsWith(".mp4") && !lower.endsWith(".gif")) {
+			if (![".mp4", ".gif", ".wav", ".m4a"].some((extension) => lower.endsWith(extension))) {
 				return { success: false, message: "Invalid file type" };
 			}
 
 			const normalizedPath = path.normalize(filePath);
-			await fs.mkdir(path.dirname(normalizedPath), { recursive: true });
-			await fs.writeFile(normalizedPath, Buffer.from(videoData));
+			// Staged and renamed over the destination: a failed write keeps the file already
+			// there, such as the export a silent remux rewrites (#1104), and a replaced file
+			// keeps its permissions.
+			await writeFileReplacing(normalizedPath, Buffer.from(videoData));
 
 			return {
 				success: true,
@@ -4126,17 +4585,29 @@ export function registerIpcHandlers(
 		}
 	});
 
-	// The media tab imports VIDEO (it arranges clips). Audio is imported from the
-	// timeline toolbar instead (issue #350) — see `open-audio-file-picker` below.
+	// The media tab imports VIDEO (it arranges clips), and images as the still clip
+	// made from them. Audio is imported from the timeline toolbar instead (issue
+	// #350) — see `open-audio-file-picker` below.
 	ipcMain.handle("open-video-file-picker", async (event) => {
 		try {
 			const dialogOptions: Electron.OpenDialogOptions = {
-				title: mainT("dialogs", "fileDialogs.selectVideo"),
+				title: mainT("dialogs", "fileDialogs.selectVideoOrImage"),
 				defaultPath: RECORDINGS_DIR,
 				filters: [
 					{
-						name: mainT("dialogs", "fileDialogs.videoFiles"),
-						extensions: ["webm", "mp4", "mov", "avi", "mkv", "m4v", "wmv", "flv", "ts"],
+						name: mainT("dialogs", "fileDialogs.videoAndImageFiles"),
+						extensions: [
+							"webm",
+							"mp4",
+							"mov",
+							"avi",
+							"mkv",
+							"m4v",
+							"wmv",
+							"flv",
+							"ts",
+							...IMAGE_EXTENSIONS.map((ext) => ext.slice(1)),
+						],
 					},
 					{ name: mainT("dialogs", "fileDialogs.allFiles"), extensions: ["*"] },
 				],
@@ -4151,7 +4622,18 @@ export function registerIpcHandlers(
 				return { success: false, canceled: true };
 			}
 
-			const normalizedPath = await approveReadableVideoPath(result.filePaths[0]);
+			const picked = result.filePaths[0];
+			if (isImagePath(picked)) {
+				const still = await ensureStillClip(picked, DEFAULT_HOLD_SEC, RECORDINGS_DIR).catch(
+					(error: Error) => error,
+				);
+				if (still instanceof Error) return { success: false, message: still.message };
+				approveFilePath(still.path);
+				currentProjectPath = null;
+				return { success: true, path: still.path, name: path.basename(picked) };
+			}
+
+			const normalizedPath = await approveReadableVideoPath(picked);
 			if (!normalizedPath) {
 				return {
 					success: false,
@@ -4249,6 +4731,34 @@ export function registerIpcHandlers(
 				message: "Failed to save recorded voiceover",
 				error: String(error),
 			};
+		}
+	});
+
+	// The two click-sound samples the editor ships (src/lib/ai-edition/clickSound.ts). The
+	// compositor reads its audio from the filesystem, not from a renderer URL, so the bundled
+	// bytes are staged here once and the absolute path handed back. Renderer bytes like the
+	// recorded voiceover, but with nothing to sanitise: the name is checked against the two the
+	// app knows, so the payload cannot steer where anything lands.
+	ipcMain.handle("stage-click-sound-hit", async (_event, name: string, data: ArrayBuffer) => {
+		try {
+			if (!CLICK_SOUND_HIT_FILES.includes(name)) {
+				return { success: false, message: `Unknown click hit ${name}` };
+			}
+			if (!(data instanceof ArrayBuffer) || data.byteLength === 0) {
+				return { success: false, message: "Empty click hit" };
+			}
+			if (data.byteLength > MAX_CLICK_HIT_BYTES) {
+				return { success: false, message: "Click hit too large" };
+			}
+			const target = path.join(CLICK_SOUND_DIR, name);
+			await fs.mkdir(CLICK_SOUND_DIR, { recursive: true });
+			// Written fresh each time rather than checked for existence: the file the app shipped
+			// is the one the compositor must hear, and an update may have changed it.
+			await fs.writeFile(target, Buffer.from(data));
+			return { success: true, path: target };
+		} catch (error) {
+			console.error("Failed to stage click sound hit:", error);
+			return { success: false, message: "Failed to stage click sound hit", error: String(error) };
 		}
 	});
 
@@ -4585,7 +5095,7 @@ export function registerIpcHandlers(
 
 			const filePath = result.filePaths[0];
 			const content = await fs.readFile(filePath, "utf-8");
-			const project = await relinkProjectMedia(JSON.parse(content), RECORDINGS_DIR);
+			const project = await relinkProjectMedia(JSON.parse(content), DEFAULT_RECORDINGS_DIR);
 			currentProjectPath = filePath;
 			let session: RecordingSession | null = null;
 			try {
@@ -4602,6 +5112,7 @@ export function registerIpcHandlers(
 				success: true,
 				path: filePath,
 				project,
+				storedProjectId: aiEditionDocuments.storedProjectId(filePath),
 			};
 		} catch (error) {
 			console.error("Failed to load project file:", error);
@@ -4631,7 +5142,7 @@ export function registerIpcHandlers(
 				return { success: false, message: "File not found" };
 			}
 			const content = await fs.readFile(filePath, "utf-8");
-			const project = await relinkProjectMedia(JSON.parse(content), RECORDINGS_DIR);
+			const project = await relinkProjectMedia(JSON.parse(content), DEFAULT_RECORDINGS_DIR);
 			currentProjectPath = filePath;
 			// A document the editor saved grants the media it declares, within the same trusted
 			// dirs as a legacy v2 project below: the recordings dir and the project's own dir.
@@ -4639,7 +5150,7 @@ export function registerIpcHandlers(
 			if (isAxcutDocumentFile(project)) {
 				try {
 					approveDocumentMedia(parseDocumentFile(project), [
-						RECORDINGS_DIR,
+						...getAllowedReadDirs(),
 						path.dirname(path.resolve(filePath)),
 					]);
 				} catch {
@@ -4659,7 +5170,12 @@ export function registerIpcHandlers(
 				);
 			}
 			setCurrentRecordingSessionState(session);
-			return { success: true, path: filePath, project };
+			return {
+				success: true,
+				path: filePath,
+				project,
+				storedProjectId: aiEditionDocuments.storedProjectId(filePath),
+			};
 		} catch (error) {
 			console.error("Failed to load project file from path:", error);
 			return {
@@ -4707,7 +5223,46 @@ export function registerIpcHandlers(
 		setCurrentRecordingSessionState(normalizedSession);
 		currentVideoPath = normalizedSession?.screenVideoPath ?? null;
 		currentProjectPath = null;
+		if (normalizedSession) {
+			mcpAppRecorder.takeSaved(normalizedSession.screenVideoPath);
+			// Every capture path stamps the session's `createdAt` with its recordingId (the
+			// `Date.now()` it started at), so it names the take `recordingCompletion` tracks.
+			// Any other session (an opened file) carries a fresh `Date.now()` and matches none.
+			recordingCompletion.saved(normalizedSession.createdAt, normalizedSession.screenVideoPath);
+		}
 		return { success: true, session: currentRecordingSession };
+	});
+
+	// A renderer acknowledgement of the actual hand-off, after the duration and
+	// automatic zoom saves. An imported/opened project never emits this signal.
+	const recordingOutcomeSchema = z.discriminatedUnion("status", [
+		z.object({
+			recordingId: z.number().finite(),
+			status: z.literal("ready"),
+			projectId: z.string(),
+		}),
+		z.object({
+			recordingId: z.number().finite(),
+			status: z.enum(["failed", "cancelled"]),
+			message: z.string(),
+		}),
+	]);
+	ipcMain.handle("recording-outcome", async (event, input: unknown) => {
+		// Only the recording bar or the editor, whichever is the main window, ends a take.
+		if (event.sender !== getMainWindow()?.webContents) return { success: false };
+		const parsed = recordingOutcomeSchema.safeParse(input);
+		if (!parsed.success) return { success: false };
+		const outcome = parsed.data;
+		if (outcome.status !== "ready") {
+			recordingCompletion.failed(outcome.recordingId, outcome.message);
+			mcpAppRecorder.recordingFinished(outcome.recordingId);
+			return { success: true };
+		}
+		await recordingCompletion.projectReady(outcome.recordingId, outcome.projectId, (id) =>
+			aiEditionDocuments.getProject(id),
+		);
+		mcpAppRecorder.recordingFinished(outcome.recordingId);
+		return { success: true };
 	});
 
 	ipcMain.handle("get-current-recording-session", () => {
@@ -4715,8 +5270,8 @@ export function registerIpcHandlers(
 			return { success: false };
 		}
 		const warning =
-			nativeMacRecordingWarning?.screenVideoPath === currentRecordingSession.screenVideoPath
-				? nativeMacRecordingWarning.message
+			nativeRecordingWarning?.screenVideoPath === currentRecordingSession.screenVideoPath
+				? nativeRecordingWarning.message
 				: undefined;
 		return { success: true, session: currentRecordingSession, ...(warning ? { warning } : {}) };
 	});
@@ -4848,9 +5403,11 @@ export function registerIpcHandlers(
 	// race destroyed two real project files), so a second instance means a second
 	// queue racing for the same path: temp+rename still keeps the file valid, but
 	// a save can land under a concurrent one and be silently lost.
+	const chatProjectsRoot = path.join(app.getPath("userData"), "projects");
+	configureChatPersistence(chatProjectsRoot);
 	const aiEditionDocuments = new DocumentService(
-		path.join(app.getPath("userData"), "projects"),
-		RECORDINGS_DIR,
+		chatProjectsRoot,
+		DEFAULT_RECORDINGS_DIR,
 		approveDocumentMedia,
 		() => stylePresets.newProjectAppearance(),
 	);
@@ -4873,18 +5430,167 @@ export function registerIpcHandlers(
 	};
 
 	// The local MCP server offers the agent's tools to MCP clients the user runs
-	// (Claude Code, Codex…). Built here because this is where the agent's own
+	// (Claude Code, Codex…), on any project: the open one through the editor, the
+	// rest through the same DocumentService instance as every other save (see
+	// above for why there is only one). Built here because this is where the agent's own
 	// dependencies live, but NOT started here: the headless CLI shares this
 	// function and must never bind the port a running app is listening on.
 	// `main.ts` starts it. Its writes have their own switch, off by default and
-	// read on every call — separate from the in-app agent's "Project edits", so
-	// turning the server on grants a client read access and nothing more.
+	// read on every call: "MCP edits", separate from the in-app agent's "Agent edits",
+	// so turning the server on grants a client read access and nothing more.
 	const mcpSettings = new McpSettingsStore(app.getPath("userData"), safeStorage);
-	const mcpController = new McpController(mcpSettings, {
+	const mcpToolDeps: McpToolDeps = {
+		transport: "http",
 		host: new EditorDocumentHost(ipcMain),
+		projects: aiEditionDocuments,
 		editsAllowed: () => mcpSettings.getSettings().allowEdits,
 		cursor: agentCursorTelemetryReader,
+		cameraSegmentation: () => loudnessService.probeSegmentation(),
+		checkShaderEffect: (code, params, image) =>
+			loudnessService.checkShaderEffect(code, params, image),
+		storeEffectImage: keepEffectImage,
+		stylePresets: () => stylePresets.list(),
+		// The editor's own engine, in this process: `openscreen mcp` transcribes without the app.
+		transcribe: (request) => getSttManager().transcribe(request),
 		version: app.getVersion(),
+		// importMedia: the editor's own probe, and the grant a picked file gets, so the editor
+		// can play a file a client imported into the project it has open.
+		openVideo: openVideoInHiddenWindow,
+		approveMedia: (filePath) => {
+			const media = normalizeVideoSourcePath(filePath);
+			if (media && hasAllowedImportMediaExtension(media)) approveFilePath(media);
+		},
+		makeStill: (imagePath, holdSec) => ensureStillClip(imagePath, holdSec, RECORDINGS_DIR),
+		// The tool's name and nothing of the call, for the daily count to carry.
+		onToolCall: (name) => countToolCall(app.getPath("userData"), getInstallChannel(), name),
+	};
+	// One runner, so one queue and one checkpoint store, for the in-app server and every
+	// `openscreen mcp` the app answers through its channel (app-channel.ts, started by main.ts).
+	const mcpRunTool = createToolRunner(mcpToolDeps);
+
+	// The in-app server's media tools. listSources and exportVideo run the CLI's hidden
+	// runners in this process, their IPC registered on first use: never in the headless
+	// CLI, which registers its own and never starts this server.
+	let mcpRunnerHost: ReturnType<typeof createRunnerHost<BrowserWindow>> | null = null;
+	const mcpRunners: MediaToolDeps["runners"] = {
+		start(request, handlers) {
+			mcpRunnerHost ??= createRunnerHost(ipcMain, createRunnerWindow);
+			return mcpRunnerHost.start(request, handlers);
+		},
+	};
+
+	/**
+	 * Points the HUD at a client's take, as Record mode does before it hands over, and
+	 * returns what puts back what the user had. Restored once the take is captured, so the
+	 * user's own source and settings are what their next take starts from.
+	 */
+	async function pointHudAtTake(request: RecordRequest): Promise<() => void> {
+		// The devices first: finding them changes nothing, so a miss leaves all as it was.
+		let listed: CliSourcesResult | null = null;
+		if ((request.mic && request.micDevice) || (request.camera && request.cameraDevice)) {
+			// Their ids as well as their names, both of which the HUD records with: a renderer's to read.
+			const run = mcpRunners.start({ kind: "sources" });
+			listed = (await run.done.finally(() => run.close())).sources ?? null;
+		}
+		const next = takePrefs(request, listed, recordingPrefs.get());
+
+		const before = { source: selectedSource, live: selectedDesktopSource };
+		const restoreSource = () => {
+			selectedSource = before.source;
+			selectedDesktopSource = before.live;
+			broadcastSelectedSource(before.source);
+		};
+		if (await linuxPortalOwnsSources(process.platform, findLinuxCaptureHelperPath(), process.env)) {
+			// The portal asks the user once the take starts: nothing here to select.
+		} else {
+			// Where Apple's picker owns the bar's sources, a named take still records what it
+			// names: the picker would wait for a person (#1232, see macNamedTake.ts).
+			if (macPickerOwnsSources()) {
+				const access = await readMacScreenCaptureAccess();
+				if (!namedTakeMayEnumerate(access.status)) {
+					throw new Error(NAMED_TAKE_NEEDS_SCREEN_ACCESS);
+				}
+			}
+			try {
+				// The list listSources shows, in its order: its display indexes are this list's.
+				const sources = await getSourcesForPickers({
+					types: ["screen", "window"],
+					thumbnailSize: { width: 0, height: 0 },
+				});
+				const picked = pickRecordingSource(sources, request);
+				if (!(await selectSource(picked, { persist: false }))) {
+					throw new Error(`"${picked.name}" can no longer be recorded. Call listSources again.`);
+				}
+			} catch (error) {
+				// A failed pick may have cleared the selection: the user's comes back.
+				restoreSource();
+				throw error;
+			}
+		}
+
+		// Read here, not above: a change the user makes while the source is picked is theirs to keep.
+		const userPrefs = pickTakePrefs(recordingPrefs.get());
+		recordingPrefs.set(next);
+		// The prefs are saved to disk: a quit mid-take must not leave the client's for the next
+		// launch. ponytail: a crash still does; keep them in memory only if that bites.
+		const restore = () => {
+			app.off("will-quit", restore);
+			recordingPrefs.set(userPrefs);
+			restoreSource();
+		};
+		app.once("will-quit", restore);
+		return restore;
+	}
+
+	const mcpAppRecorder = createAppRecorder({
+		isRecording: () => appRecording,
+		editorHasUnsavedChanges: () => editorHasUnsavedChanges?.() ?? false,
+		prepare: pointHudAtTake,
+		startTake: startNewRecording,
+		stopTake: () => {
+			const hudWindow = getMainWindow();
+			if (hudWindow && !hudWindow.isDestroyed()) {
+				hudWindow.webContents.send("stop-recording-from-tray");
+			}
+		},
+		host: mcpToolDeps.host,
+	});
+	const mcpMedia = createMediaTools({
+		recordingActive: () => recordingCompletion.isActive(),
+		waitForRecording: (timeoutMs, signal) => recordingCompletion.wait(timeoutMs, signal),
+		transport: "http",
+		// Recording and exporting change things too: the same switch as edits.
+		editsAllowed: mcpToolDeps.editsAllowed,
+		recorder: mcpAppRecorder,
+		runners: mcpRunners,
+		documents: aiEditionDocuments,
+		openVideo: openVideoInHiddenWindow,
+		renderFrames: (...args) => loudnessService.renderFrames(...args),
+		images: frameImages,
+		readCursor: async (videoPath) => (await readCursorTelemetryFile(videoPath)).samples,
+		// Never overriding the switch: setPointerTrack is refused while MCP edits is off.
+		runTool: mcpRunTool,
+	});
+	const mcpController = new McpController(mcpSettings, mcpToolDeps, mcpRunTool, mcpMedia);
+
+	// The editor says which project it holds, so `openscreen mcp`, a process of its own
+	// that cannot ask it, refuses to edit that project behind its back (#1138).
+	// Only the window that set the marker clears it, so an older window going away
+	// never unmarks the project a newer one holds.
+	let markedBy: WebContents | null = null;
+	const watchedEditors = new WeakSet<WebContents>();
+	ipcMain.on(AI_EDITION_OPEN_PROJECT_CHANNEL, (event, projectId: unknown) => {
+		const id = typeof projectId === "string" ? projectId : null;
+		if (id === null && markedBy !== null && markedBy !== event.sender) return;
+		markedBy = id === null ? null : event.sender;
+		aiEditionDocuments.markOpenInEditor(id);
+		if (watchedEditors.has(event.sender)) return;
+		watchedEditors.add(event.sender);
+		event.sender.once("destroyed", () => {
+			if (markedBy !== event.sender) return;
+			markedBy = null;
+			aiEditionDocuments.markOpenInEditor(null);
+		});
 	});
 
 	registerNativeBridgeHandlers({
@@ -4921,11 +5627,21 @@ export function registerIpcHandlers(
 			}
 		},
 		getAiEditionDocuments: () => aiEditionDocuments,
+		getRecordingsDirs: () => ({
+			dirs: getAllowedReadDirs(),
+			registryDir: DEFAULT_RECORDINGS_DIR,
+		}),
 		getStylePresets: () => stylePresets,
 		getAiEditionLlmConfig,
-		runAiEditionChat: (projectId, sessionId, message, document, sink) =>
+		runAiEditionChat: (projectId, sessionId, message, document, sink, signal) =>
 			runChat(projectId, sessionId, message, getAiEditionLlmConfig(), document, sink, {
+				signal,
 				cursor: agentCursorTelemetryReader,
+				cameraSegmentation: () => loudnessService.probeSegmentation(),
+				checkShaderEffect: (code, params, image) =>
+					loudnessService.checkShaderEffect(code, params, image),
+				storeEffectImage: keepEffectImage,
+				stylePresets: () => stylePresets.list(),
 			}),
 		undoAiEditionToolBatch: (_projectId, _sessionId) => ({
 			success: false,
@@ -4945,5 +5661,18 @@ export function registerIpcHandlers(
 		getMcpController: () => mcpController,
 	});
 
-	return { mcpController };
+	// `openscreen mcp` serves the same tools on stdio, from the CLI process.
+	return {
+		mcpController,
+		mcpAppChannel: { deps: mcpToolDeps, runTool: mcpRunTool },
+		agentServices: {
+			mcpToolDeps,
+			documents: aiEditionDocuments,
+			// getFrames without an export: this process's compositor renders them.
+			renderFrames: loudnessService.renderFrames.bind(loudnessService),
+			// The reader the export runner's auto zoom reads through.
+			readCursorTelemetry: async (videoPath: string) =>
+				(await readCursorTelemetryFile(videoPath)).samples,
+		},
+	};
 }

@@ -7,7 +7,7 @@
 		"addTrim": "新增剪輯：在目前時間移除一段影片",
 		"addAnnotation": "在目前時間新增文字、箭頭、圖片或模糊",
 		"addSpeed": "在目前時間新增速度變化",
-		"addCameraFullscreen": "新增全螢幕攝影機：在目前時間全螢幕顯示攝影機"
+		"addCameraFullscreen": "在此變更版面配置"
 	},
 	"hints": {
 		"pressZoom": "按 {{key}} 新增縮放",
@@ -32,6 +32,15 @@
 		"emptyText": "空文字",
 		"cameraFullscreen": "全螢幕攝影機",
 		"cameraFullscreenItem": "全螢幕攝影機 {{index}}"
+	},
+	"trails": {
+		"zoomIn": "放大過程：畫面在縮放開始前逐漸放大",
+		"zoomOut": "縮小過程：畫面在縮放結束後逐漸恢復",
+		"zoomInCut": "剪輯移除了放大過程的 {{seconds}} 秒。匯出時畫面會在剪切處跳動。",
+		"zoomOutCut": "剪輯移除了縮小過程的 {{seconds}} 秒。匯出時畫面會在剪切處跳動。",
+		"zoomInJunction": "片段銜接處移除了放大過程的 {{seconds}} 秒。匯出時畫面會在銜接處跳動。",
+		"zoomOutJunction": "片段銜接處移除了縮小過程的 {{seconds}} 秒。匯出時畫面會在銜接處跳動。",
+		"pan": "平移：畫面直接移到下一個縮放"
 	},
 	"emptyState": {
 		"noVideo": "未載入影片",
@@ -98,10 +107,34 @@
 		"importFileHint": "匯入音樂或音訊檔案",
 		"recording": "錄製中",
 		"recordingHint": "跟著影片講解 — 錄製時影片會繼續播放",
+		"pause": "暫停",
+		"resume": "繼續",
+		"paused": "已暫停",
+		"pausedHint": "錄音與影片已暫停，點擊「繼續」接著錄製。",
 		"stop": "停止",
 		"micDenied": "麥克風存取遭拒絕",
 		"recordingUnavailable": "此處無法錄音",
+		"emptyRecording": "未錄製到音訊。請在裝置設定中檢查麥克風，然後重試。",
 		"saveFailed": "無法儲存錄音",
 		"importFailed": "無法匯入音訊檔案"
+	},
+	"tracks": {
+		"annotation": "註解圖層 {{index}}",
+		"dragHint": "左右拖曳以調整時間。上下拖曳以切換圖層；上方圖層顯示在前面。"
+	},
+	"layouts": {
+		"title": "版面配置",
+		"changeHere": "在此變更版面配置",
+		"wholeVideo": "整段影片",
+		"sharedSettings": "攝影機設定 · 整段影片",
+		"fromUntil": "{{start}} 至 {{end}}",
+		"noCamera": "此片段沒有攝影機，僅顯示螢幕。",
+		"removeChange": "移除此變更",
+		"moveBoundary": "移動 {{time}} 處的變更",
+		"picture-in-picture": "子母畫面",
+		"dual-frame": "並排",
+		"vertical-stack": "上下排列",
+		"camera-only": "僅攝影機",
+		"no-webcam": "僅螢幕"
 	}
 }

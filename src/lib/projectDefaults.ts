@@ -202,7 +202,7 @@ export interface ProjectAppearanceDefaults {
 	depthOfField: boolean;
 	borderRadius: number;
 	padding: number;
-	webcamLayoutPreset: "picture-in-picture" | "vertical-stack" | "dual-frame" | "no-webcam";
+	webcamLayoutPreset: import("./layoutTypes").LayoutPreset;
 	/** The camera's proportions: cropped square or its own ("rectangle"). See `readWebcamMask`. */
 	webcamMaskShape: WebcamMask;
 	/** 0 square corners to 1 fully round. See `DEFAULT_WEBCAM_ROUNDNESS`. */
@@ -210,6 +210,7 @@ export interface ProjectAppearanceDefaults {
 	webcamMirrored: boolean;
 	webcamReactiveZoom: boolean;
 	webcamSizePreset: number;
+	webcamShadowIntensity: number;
 	webcamAnchor: WebcamAnchor;
 	webcamBackgroundMode: "none" | "transparent" | "blur" | "custom";
 	webcamWallpaper: string;
@@ -222,6 +223,8 @@ export interface ProjectAppearanceDefaults {
 		model3d: boolean;
 		asArrow: CursorKind[];
 		clickImpact: boolean;
+		clickSound: boolean;
+		clickSoundGainDb: number;
 		autoHide: boolean;
 	};
 	cursorShow: boolean;
@@ -254,6 +257,7 @@ export const DEFAULT_PROJECT_APPEARANCE: ProjectAppearanceDefaults = {
 	webcamMirrored: false,
 	webcamReactiveZoom: true,
 	webcamSizePreset: 40,
+	webcamShadowIntensity: 0.6,
 	webcamAnchor: "bottom-right",
 	webcamBackgroundMode: "none",
 	webcamWallpaper: "/wallpapers/wallpaper11.jpg",
@@ -262,7 +266,8 @@ export const DEFAULT_PROJECT_APPEARANCE: ProjectAppearanceDefaults = {
 		// 3.6 draws a 98 px arrow in a 1080p export, about five times the system one: the cursor
 		// effects are part of the product, and a smaller arrow plays them down. 6 reaches 164 px.
 		size: 3.6,
-		smoothing: 0.67,
+		// About 95 ms of spring lag: 0.67 trailed the pointer by 190 ms, 150 px on a quick click.
+		smoothing: 0.3,
 		motionBlur: 0.35,
 		// A light tap: 2.5 squashed the arrow to 40% and threw it to 140% in 260 ms on every click.
 		clickBounce: 1,
@@ -271,6 +276,8 @@ export const DEFAULT_PROJECT_APPEARANCE: ProjectAppearanceDefaults = {
 		// arrow until picked (`CURSOR_KINDS`). A test holds this to every kind but the hand.
 		asArrow: ["text", "grab", "resize", "busy", "crosshair", "not-allowed", "help", "up-arrow"],
 		clickImpact: false,
+		clickSound: false,
+		clickSoundGainDb: 0,
 		autoHide: false,
 	},
 	cursorShow: true,
@@ -290,6 +297,7 @@ export const DEFAULT_PROJECT_APPEARANCE: ProjectAppearanceDefaults = {
  */
 export const SETTING_BOUNDS = {
 	shadowIntensity: [0, 1],
+	webcamShadowIntensity: [0, 1],
 	backgroundBlur: [0, 1],
 	motionBlurAmount: [0, 1],
 	// `ROUNDNESS_SLIDER_MAX_PX` (src/native/paramUnits.ts); a test holds the two together.
@@ -305,6 +313,10 @@ export const SETTING_BOUNDS = {
 	cursorMotionBlur: [0, 1],
 	// Past about 4.2 the arrow shrank to nothing on every click.
 	cursorClickBounce: [0, 2],
+	// The click sound's level in dB. The bundled hits are cut to a 0.7 peak, which the export's
+	// −1.5 dBFS limiter already reaches by about +1.6: measured, +6 dB came out only 1.6 dB
+	// louder. So 0 is the top, and the slider only turns them down.
+	cursorClickSoundGainDb: [-24, 0],
 	// 16 is Chromium's `playbackRate` ceiling: past it the preview could not show what the
 	// export rendered.
 	playbackSpeed: [0.25, 16],

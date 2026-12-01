@@ -8,6 +8,7 @@ import {
 	MessageSquare,
 	Mic,
 	Music,
+	PanelsTopLeft,
 	Pencil,
 	Scissors,
 	Sparkles,
@@ -20,6 +21,7 @@ import {
 	memo,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type PointerEvent as ReactPointerEvent,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -54,24 +56,41 @@ import { useChatPromptBus } from "@/lib/ai-edition/store/useChatPromptBus";
 import { useEditorSettings } from "@/lib/ai-edition/store/useEditorSettings";
 import type { useTimeline } from "@/lib/ai-edition/store/useTimeline";
 import { collectAutoZoomSuggestionsForLatestDocument } from "@/lib/ai-edition/timeline/apply-auto-zooms";
-import { hasAnyClipWithCamera } from "@/lib/ai-edition/timeline/camera";
 import { formatSec } from "@/lib/ai-edition/timeline/format";
 import {
 	newRegionDurationSec,
 	setTimelineScale,
 } from "@/lib/ai-edition/timeline/newRegionDuration";
 import { ventilateSpanAcrossClips } from "@/lib/ai-edition/timeline/region-ventilation";
+import {
+	type AnnotationTrackDrop,
+	annotationDropLayers,
+	annotationTrackPills,
+	packRegionRows,
+	REGION_LANE_PAD_PX,
+	REGION_ROW_STEP_PX,
+	regionLaneHeight,
+} from "@/lib/ai-edition/timeline/regionTracks";
+import { speedOutputSec } from "@/lib/ai-edition/timeline/speed";
 import { coalesceRegionsForRuler } from "@/lib/ai-edition/timeline/timelineMap";
 import {
 	coalescedTrimGroups,
 	resolveTimelineSpanToTrim,
 	ventilateTimelineSpanToTrims,
 } from "@/lib/ai-edition/timeline/trim-mapping";
+import { effectiveZoomScale } from "@/lib/ai-edition/timeline/zoom-scale";
+import {
+	chainedPans,
+	transitionCutsMs,
+	zoomTransitions,
+} from "@/lib/ai-edition/timeline/zoom-transitions";
 import { formatBinding } from "@/lib/shortcuts";
 import { nativeBridgeClient } from "@/native/client";
 import { TransportBar } from "../TransportBar";
 import type { VideoSource } from "../VirtualPreview";
 import styles from "./EditorShellV4.module.css";
+import { LayoutLane } from "./LayoutLane";
+import { LayoutPicker } from "./LayoutPicker";
 
 // The AI option's prompt — sent straight to the chat agent via the prompt-bus.
 //
@@ -152,6 +171,8 @@ const PILL_SNAP_PX = 8;
  *  clips that follow — which is what a flex `gap` did, once per junction. */
 /** Below this a clip cannot show a label and a delete button inside itself. */
 const NARROW_CLIP_PX = 120;
+// Two 30px buttons, their 6px gap and the 6px gap beside the clip (see the CSS).
+const NARROW_CLIP_CONTROLS_OUTSET_PX = 72;
 // Whether a card can also carry its edited duration. The label row is capped at
 // `calc(100% - 50px)` so it clears the delete button, and everything in it but
 // the duration is incompressible: the 30px edit button and the 8px gap after it.
@@ -590,17 +611,44 @@ const AudioLanePill = memo(function AudioLanePill({
 
 interface LanePill {
 	id: string;
-	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen";
+	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen" | "shaderEffect";
 	start: number;
 	end: number;
 	label: string;
 	/** Underlying row ids this pill represents — >1 for a coalesced trim group. */
 	sourceIds: string[];
+	layer?: number;
+	stackOrder?: number;
+}
+
+function LayoutChangeMenu({ tl, onClose }: { tl: TimelineApi; onClose: () => void }) {
+	const t = useScopedT("timeline");
+	const time = useProjectStore((s) => s.currentTimeSec);
+	const active = tl.layoutSegments.find((r) => time >= r.start && time < r.end);
+	const clip = tl.clips.find((c) => time >= c.timelineStartSec && time < c.timelineEndSec);
+	const camera = tl.assets.find((a) => a.id === clip?.assetId)?.cameraTrack;
+	return (
+		<div>
+			<div style={{ marginBottom: 10, fontSize: 12 }}>
+				{t("layouts.fromUntil", { start: formatSec(time), end: formatSec(active?.end ?? time) })}
+			</div>
+			<LayoutPicker
+				value={active?.member.preset ?? "picture-in-picture"}
+				hasCamera={Boolean(camera?.visible && camera.sourcePath)}
+				onSelect={(preset) => {
+					void tl.addLayoutChange(preset, time);
+					onClose();
+				}}
+			/>
+		</div>
+	);
 }
 
 export function V4Timeline({
 	tl,
 	setCurrentTime,
+	canSeek,
+	seekEpochRef,
 	variant = "edit",
 	onDropAsset,
 	videoSources = [],
@@ -608,9 +656,14 @@ export function V4Timeline({
 	onTogglePlay,
 	onEditClip,
 	onAddVoiceover,
+	onAnnotationRowCountChange,
 }: {
 	tl: TimelineApi;
 	setCurrentTime: (sec: number) => void;
+	/** Checked before local playhead updates as well as deferred seek writes. */
+	canSeek?: () => boolean;
+	/** Incremented whenever an in-flight scrub must be discarded. */
+	seekEpochRef?: RefObject<number>;
 	variant?: "edit" | "media";
 	onDropAsset?: (assetId: string) => Promise<void>;
 	videoSources?: VideoSource[];
@@ -622,14 +675,14 @@ export function V4Timeline({
 	/** Opens the voiceover recorder. Shell-level like the clip editor: the
 	 *  dialog owns the microphone and the shell owns the transport. */
 	onAddVoiceover: () => void;
+	/** Exact rendered annotation row count, including the current drag preview. */
+	onAnnotationRowCountChange?: (rowCount: number) => void;
 }) {
 	const t = useScopedT("timeline");
+	const ts = useScopedT("settings");
 	// The live bindings, not the defaults: these keys are remappable, and a menu
 	// that taught the wrong one would be worse than teaching none.
 	const { shortcuts, isMac } = useShortcuts();
-	// The camera lane borrows the Layout pane's "No Webcam" wording when there is no
-	// camera to grow, so the two surfaces say the same thing about the same project.
-	const ts = useScopedT("settings");
 	// Wheel zoom/pan listens on the whole pane (toolbar down through the nav bar),
 	// not just the lanes — a user scrolling over the ruler or the hint labels
 	// expects the same zoom/pan the lanes give, not silence.
@@ -669,6 +722,27 @@ export function V4Timeline({
 
 	const [autoEnhanceOpen, setAutoEnhanceOpen] = useState(false);
 	const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+	const [layoutOpen, setLayoutOpen] = useState(false);
+	// Subscribe to availability, not the time itself: the full timeline must not
+	// re-render on every playhead tick while it stays inside the same footage.
+	const canChangeLayout = useProjectStore(
+		(s) =>
+			variant === "edit" &&
+			tl.hasDoc &&
+			tl.clips.some(
+				(clip) =>
+					s.currentTimeSec >= clip.timelineStartSec && s.currentTimeSec < clip.timelineEndSec,
+			),
+	);
+	useEffect(() => {
+		if (!canChangeLayout) {
+			setLayoutOpen(false);
+			return;
+		}
+		const open = () => setLayoutOpen(true);
+		window.addEventListener("openscreen:change-layout", open);
+		return () => window.removeEventListener("openscreen:change-layout", open);
+	}, [canChangeLayout]);
 	const [autoBusy, setAutoBusy] = useState(false);
 	// The AI cut pass reads the transcript, and the transcript is produced in the
 	// background (see transcriptionStore). Until it is there, the entry says why
@@ -690,12 +764,6 @@ export function V4Timeline({
 							: t("toolbar.smartCutsNeedsTranscript");
 
 	const clips = tl.clips;
-	// A camera-fullscreen region grows the webcam overlay, so on a project with no webcam
-	// it renders nothing in the preview and nothing in the export. `addCameraFullscreen`
-	// refuses to write one (see useTimeline) — this makes the control say so before it is
-	// clicked instead of looking like it worked. Same question, same helper as the Layout
-	// pane: is a camera attached anywhere on this timeline?
-	const hasAnyCamera = useMemo(() => hasAnyClipWithCamera(tl.assets, clips), [tl.assets, clips]);
 	// The pauses added words created, placed on the ruler. Everything below measures the
 	// EXPANDED ruler — stored clip geometry plus the time those pauses add — because that
 	// is the film's real length and the one the playhead runs along. Stored geometry is
@@ -732,35 +800,49 @@ export function V4Timeline({
 	// touching-but-different regions must not silently merge into one.
 	// Pills follow the universal merge rule (timelineMap): regions of the same kind whose
 	// PROPERTIES are equal and whose spans touch render as ONE pill, however they came to be
-	// adjacent. Different properties never merge (and cannot overlap — they repel on edit).
+	// adjacent. Annotations can overlap on separate tracks; other modifiers repel on edit.
 	// Trims obey the same rule with an empty property set, so they always merge.
-	const annPills: LanePill[] = coalesceRegionsForRuler(tl.annotationRegions).map((p) => ({
-		id: p.ids[0],
-		kind: "annotation",
-		start: p.start,
-		end: p.end,
-		label: t("toolbar.newAnnotation"),
-		sourceIds: p.ids,
-	}));
-	const speedPills: LanePill[] = coalesceRegionsForRuler(tl.speedRegions).map((p) => ({
-		id: p.ids[0],
-		kind: "speed",
-		start: p.start,
-		end: p.end,
-		label: `${(p.member as { speed?: number }).speed ?? 1.5}×`,
-		sourceIds: p.ids,
-	}));
-	const cameraFullscreenPills: LanePill[] = coalesceRegionsForRuler(tl.cameraFullscreenRegions).map(
-		(p) => ({
+	const annPills: LanePill[] = useMemo(
+		() =>
+			annotationTrackPills(tl.annotationRegions).map((p) => ({
+				id: p.id,
+				kind: "annotation" as const,
+				start: p.start,
+				end: p.end,
+				label:
+					(p.member.type === "text" ? p.member.content || p.member.textContent : "")?.trim() ||
+					t("toolbar.newAnnotation"),
+				sourceIds: p.ids,
+				layer: p.layer,
+				stackOrder: p.stackOrder,
+			})),
+		[tl.annotationRegions, t],
+	);
+	const savedAnnotationRows = useMemo(() => packRegionRows(annPills), [annPills]);
+
+	const speedRuns = coalesceRegionsForRuler(tl.speedRegions);
+	const speedPills: LanePill[] = speedRuns.map((p) => {
+		const speed = (p.member as { speed?: number }).speed ?? 1.5;
+		return {
 			id: p.ids[0],
-			kind: "cameraFullscreen",
+			kind: "speed",
 			start: p.start,
 			end: p.end,
-			label: "Full Camera",
+			label: `${speed}× · ${formatSec(speedOutputSec(p.end - p.start, speed))}`,
 			sourceIds: p.ids,
-		}),
-	);
-	const zoomPills: LanePill[] = coalesceRegionsForRuler(tl.zoomRegions).map((p) => ({
+		};
+	});
+	const effectNames = new Map(tl.shaderEffects.map((effect) => [effect.id, effect.name]));
+	const shaderEffectPills: LanePill[] = coalesceRegionsForRuler(tl.shaderEffectRanges).map((p) => ({
+		id: p.ids[0],
+		kind: "shaderEffect",
+		start: p.start,
+		end: p.end,
+		label: effectNames.get(p.member.effectId) ?? "",
+		sourceIds: p.ids,
+	}));
+	const zoomRuns = coalesceRegionsForRuler(tl.zoomRegions);
+	const zoomPills: LanePill[] = zoomRuns.map((p) => ({
 		id: p.ids[0],
 		kind: "zoom",
 		start: p.start,
@@ -816,13 +898,15 @@ export function V4Timeline({
 	const [scrubbingTimeSec, setScrubbingTimeSec] = useState<number | null>(null);
 	const rafSeekRef = useRef<number>(0);
 	const pendingSeekTimeRef = useRef<number | null>(null);
+	const pendingSeekEpochRef = useRef(0);
 
 	// ── interactions ────────────────────────────────────────────────
 	const playheadElRef = useRef<HTMLDivElement | null>(null);
 
-	// Seek timeline position from a clientX pointer position.
+	/** Move the local playhead and schedule a seek tied to the current seek epoch. */
 	const seekToClientX = useCallback(
 		(clientX: number, isImmediate = false) => {
+			if (canSeek?.() === false) return;
 			// Measure the canvas (the zoomed timeline frame): (clientX - left)/width
 			// is the fraction along the FULL timeline under the cursor, so it stays
 			// correct under zoom/pan and is unaffected by padding or the scrollbar.
@@ -838,6 +922,7 @@ export function V4Timeline({
 			}
 
 			pendingSeekTimeRef.current = targetTime;
+			pendingSeekEpochRef.current = seekEpochRef?.current ?? 0;
 
 			if (isImmediate) {
 				if (rafSeekRef.current !== 0) {
@@ -853,14 +938,18 @@ export function V4Timeline({
 			if (rafSeekRef.current === 0) {
 				rafSeekRef.current = requestAnimationFrame(() => {
 					rafSeekRef.current = 0;
-					if (pendingSeekTimeRef.current !== null) {
+					if (
+						pendingSeekTimeRef.current !== null &&
+						pendingSeekEpochRef.current === (seekEpochRef?.current ?? 0) &&
+						canSeek?.() !== false
+					) {
 						setScrubbingTimeSec(pendingSeekTimeRef.current);
 						setCurrentTime(pendingSeekTimeRef.current);
 					}
 				});
 			}
 		},
-		[setCurrentTime, total],
+		[setCurrentTime, total, canSeek, seekEpochRef],
 	);
 
 	// Mousedown anywhere on the empty timeline (ruler, lanes background, or
@@ -871,8 +960,10 @@ export function V4Timeline({
 	// anywhere else. Also clears any region selection, closing the
 	// selected-element settings pane (FloatingInspector) the way clicking
 	// away from a selected element is expected to.
+	/** Arm a scrub drag, dropping queued positions invalidated by a voiceover pause. */
 	const startScrub = useCallback(
 		(e: ReactPointerEvent) => {
+			if (canSeek?.() === false) return;
 			if (e.button !== 0) return;
 			// Media has no playhead rendered, so there is nothing to scrub. Guarded
 			// here rather than at the three call sites: seeking an invisible cursor
@@ -896,7 +987,12 @@ export function V4Timeline({
 					rafSeekRef.current = 0;
 				}
 				if (pendingSeekTimeRef.current !== null) {
-					setCurrentTime(pendingSeekTimeRef.current);
+					if (
+						pendingSeekEpochRef.current === (seekEpochRef?.current ?? 0) &&
+						canSeek?.() !== false
+					) {
+						setCurrentTime(pendingSeekTimeRef.current);
+					}
 					pendingSeekTimeRef.current = null;
 				}
 				setScrubbingTimeSec(null);
@@ -904,7 +1000,7 @@ export function V4Timeline({
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
 		},
-		[seekToClientX, tl, setCurrentTime, showLanes],
+		[seekToClientX, tl, setCurrentTime, showLanes, canSeek, seekEpochRef],
 	);
 
 	const [activePillDrag, setActivePillDrag] = useState<{
@@ -912,35 +1008,62 @@ export function V4Timeline({
 		kind: LanePill["kind"];
 		start: number;
 		end: number;
+		drop?: AnnotationTrackDrop;
+		layers?: Map<string, number>;
 	} | null>(null);
 	const activePillDragRef = useRef<{
 		id: string;
 		kind: LanePill["kind"];
 		start: number;
 		end: number;
+		drop?: AnnotationTrackDrop;
+		layers?: Map<string, number>;
 	} | null>(null);
 
-	// Drag a lane pill to move it (mode "move", keeps duration) or resize one
-	// edge (mode "l"/"r"). Zoom/speed/annotation are timeline-ms; trims map
-	// back to source-seconds through their carrying clip.
+	// A merged pill can be several regions that merely match (#1017), and an edit must reach
+	// only the one the user pointed at, so the pill splits: a click at `atSec` selects the last
+	// region starting at or before it. Without a pointer (keyboard), the pill's first region.
+	// The store still edits every fragment of that region across a clip junction together.
+	// Returns the id selected.
 	const selectPill = useCallback(
-		(pill: LanePill, additive: boolean) => {
-			tl.selectRegion(pill.kind, pill.id, { additive });
+		(pill: LanePill, additive: boolean, atSec?: number): string => {
+			const regions: Record<LanePill["kind"], ReadonlyArray<{ id: string; startMs: number }>> = {
+				annotation: tl.annotationRegions,
+				speed: tl.speedRegions,
+				zoom: tl.zoomRegions,
+				cameraFullscreen: tl.cameraFullscreenRegions,
+				shaderEffect: tl.shaderEffectRanges,
+				// Nothing to edit on a trim but its span, and a span edit moves the whole pill.
+				trim: [],
+			};
+			const atMs = (atSec ?? Number.NaN) * 1000;
+			const [pointed] = regions[pill.kind]
+				.filter((r) => pill.sourceIds.includes(r.id) && r.startMs <= atMs)
+				.sort((a, b) => b.startMs - a.startMs);
+			const id = pointed?.id ?? pill.id;
+			tl.selectRegion(pill.kind, id, { additive });
+			return id;
 		},
 		[tl],
 	);
 
+	// Drag a lane pill to move it (mode "move", keeps duration) or resize one
+	// edge (mode "l"/"r"). Zoom/speed/annotation are timeline-ms; trims map
+	// back to source-seconds through their carrying clip.
 	const startPillDrag = useCallback(
 		(e: ReactPointerEvent, pill: LanePill, dragMode: "move" | "l" | "r") => {
 			e.preventDefault();
 			e.stopPropagation();
-			selectPill(pill, e.shiftKey);
 			// Scale drag deltas against the canvas (full zoomed timeline) width, so a
 			// drag tracks the cursor exactly regardless of padding, scrollbar or zoom.
 			const el = canvasRef.current;
 			if (!el) return;
 			const r = el.getBoundingClientRect();
+			// A move rebuilds the pill as one region that keeps this id, so the selection survives.
+			const grabbed = selectPill(pill, e.shiftKey, ((e.clientX - r.left) / r.width) * total);
 			const startX = e.clientX;
+			const startY = e.clientY;
+			const originalRow = savedAnnotationRows.rowOf.get(pill.id) ?? 0;
 			const dur = pill.end - pill.start;
 			// A trim can span several clips; it's stored as one source-time entry per
 			// covered clip. `trimOwned` are the entry ids this drag controls — seeded
@@ -978,15 +1101,22 @@ export function V4Timeline({
 				setSnapPct(best === v ? null : (best / total) * 100);
 				return best;
 			};
-			const apply = async (start: number, end: number): Promise<void> => {
+			const apply = async (
+				start: number,
+				end: number,
+				drop?: AnnotationTrackDrop,
+			): Promise<void> => {
 				const s = Math.max(0, Math.min(end - MIN_REGION_SEC, start));
 				const en = Math.min(total, Math.max(s + MIN_REGION_SEC, end));
-				if (pill.kind === "zoom") await tl.updateZoomSpan(pill.id, s * 1000, en * 1000);
-				else if (pill.kind === "speed") await tl.updateSpeedSpan(pill.id, s * 1000, en * 1000);
-				else if (pill.kind === "annotation")
-					await tl.updateAnnotationSpan(pill.id, s * 1000, en * 1000);
-				else if (pill.kind === "cameraFullscreen")
-					await tl.updateCameraFullscreenSpan(pill.id, s * 1000, en * 1000);
+				if (pill.kind === "zoom") await tl.updateZoomSpan(grabbed, s * 1000, en * 1000);
+				else if (pill.kind === "speed") await tl.updateSpeedSpan(grabbed, s * 1000, en * 1000);
+				else if (pill.kind === "annotation") {
+					if (drop === undefined) await tl.updateAnnotationSpan(grabbed, s * 1000, en * 1000);
+					else await tl.updateAnnotationSpan(grabbed, s * 1000, en * 1000, drop);
+				} else if (pill.kind === "cameraFullscreen")
+					await tl.updateCameraFullscreenSpan(grabbed, s * 1000, en * 1000);
+				else if (pill.kind === "shaderEffect")
+					await tl.updateShaderEffectSpan(grabbed, s * 1000, en * 1000);
 				else {
 					// Trims are stored in source-time per asset but manipulated on the
 					// timeline like every other pill. Ventilate the new span across the
@@ -1022,7 +1152,25 @@ export function V4Timeline({
 					ns = pill.start;
 					ne = Math.min(total, Math.max(pill.start + MIN_REGION_SEC, snap(pill.end + dxSec)));
 				}
-				const nextState = { id: pill.id, kind: pill.kind, start: ns, end: ne };
+				let drop: AnnotationTrackDrop | undefined;
+				if (pill.kind === "annotation" && dragMode === "move") {
+					const rowDelta = Math.round((ev.clientY - startY) / REGION_ROW_STEP_PX);
+					if (rowDelta !== 0)
+						drop = {
+							row: originalRow + rowDelta,
+							direction: rowDelta < 0 ? "up" : "down",
+						};
+				}
+				const layers = drop
+					? annotationDropLayers(
+							annPills,
+							pill.id,
+							{ start: ns, end: ne },
+							drop,
+							savedAnnotationRows,
+						)
+					: undefined;
+				const nextState = { id: pill.id, kind: pill.kind, start: ns, end: ne, drop, layers };
 				activePillDragRef.current = nextState;
 				setActivePillDrag(nextState);
 			};
@@ -1032,7 +1180,7 @@ export function V4Timeline({
 				window.removeEventListener("pointerup", up);
 				const finalDrag = activePillDragRef.current;
 				if (finalDrag) {
-					void apply(finalDrag.start, finalDrag.end).finally(() => {
+					void apply(finalDrag.start, finalDrag.end, finalDrag.drop).finally(() => {
 						if (activePillDragRef.current === finalDrag) {
 							activePillDragRef.current = null;
 							setActivePillDrag(null);
@@ -1046,7 +1194,7 @@ export function V4Timeline({
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
 		},
-		[tl, selectPill, total, clips, pxPerSec],
+		[tl, selectPill, total, clips, pxPerSec, annPills, savedAnnotationRows],
 	);
 
 	// Live preview geometry for an audio track being dragged (issue #350), the
@@ -1186,7 +1334,7 @@ export function V4Timeline({
 				if (slipping) {
 					const nextOffsetMs = slipAudioOffsetMs(
 						track.offsetMs,
-						track.endMs - track.startMs,
+						track.endMs - track.startMs + (track.endOverflowMs ?? 0),
 						sourceLen,
 						(ev.clientX - startX) * slipSecPerPx * 1000,
 					);
@@ -1196,7 +1344,7 @@ export function V4Timeline({
 						x: ev.clientX,
 						y: ev.clientY,
 						inSec: nextTrimStart,
-						outSec: nextTrimStart + spanSec,
+						outSec: nextTrimStart + spanSec + (track.endOverflowMs ?? 0) / 1000,
 						durationSec: sourceLen,
 					});
 					// The span does not move; only the window onto the file does.
@@ -1215,9 +1363,12 @@ export function V4Timeline({
 				let nts = origTrimStart;
 				let nte = origTrimEnd;
 				if (mode === "move") {
-					// Cap so the whole track lands by `total`: no pill past 100%, and the
-					// export (which truncates at the programme end) matches what's shown.
-					const upper = Math.max(0, total - (origTrimEnd - origTrimStart));
+					// A music bed may overhang: placement clips its visible pill while retaining
+					// the tail for its fade. Voiceovers still land wholly inside the programme.
+					const upper = Math.max(
+						0,
+						total - (track.kind === "music" ? MIN_REGION_SEC : origTrimEnd - origTrimStart),
+					);
 					ns = Math.min(Math.max(0, snap(origStart + dxSec)), upper);
 				} else if (mode === "l") {
 					// The left edge can't cross the right one, and can't reveal more head
@@ -1267,6 +1418,13 @@ export function V4Timeline({
 				if (fin) {
 					void tl
 						.placeAudioTrack(fin.id, {
+							mode: slipping
+								? "slip"
+								: mode === "move"
+									? "move"
+									: mode === "l"
+										? "resize-start"
+										: "resize",
 							startMs: Math.round(fin.start * 1000),
 							endMs: Math.round((fin.start + Math.max(0, fin.trimEnd - fin.trimStart)) * 1000),
 							// Carries the left-edge trim: without it the head moved but the
@@ -1416,7 +1574,9 @@ export function V4Timeline({
 					? styles.laneTrim
 					: kind === "cameraFullscreen"
 						? styles.laneCameraFullscreen
-						: styles.laneZoom;
+						: kind === "shaderEffect"
+							? styles.laneShaderEffect
+							: styles.laneZoom;
 	const pillIcon = (kind: LanePill["kind"]) =>
 		kind === "annotation" ? (
 			<MessageSquare size={12} />
@@ -1426,6 +1586,8 @@ export function V4Timeline({
 			<Scissors size={12} />
 		) : kind === "cameraFullscreen" ? (
 			<Maximize2 size={12} />
+		) : kind === "shaderEffect" ? (
+			<Sparkles size={12} />
 		) : (
 			<ZoomIn size={12} />
 		);
@@ -1611,8 +1773,9 @@ export function V4Timeline({
 		useChatPromptBus.getState().submit(AI_ENHANCE_PROMPT);
 	}, []);
 
-	const isPillSelected = (id: string) =>
-		tl.selection?.id === id || tl.multiSelection.some((m) => m.id === id);
+	// Any region under the pill: a click selects the one it lands on, not always the first.
+	const isPillSelected = (p: LanePill) =>
+		p.sourceIds.some((id) => tl.selection?.id === id || tl.multiSelection.some((m) => m.id === id));
 	// Optimistic preview: during a clip-reorder drag, slide each region pill by
 	// the same amount as the clip it sits on — mirroring the clip transforms so
 	// zoom/speed/annotation/trim pills travel with their content in real time,
@@ -1639,6 +1802,7 @@ export function V4Timeline({
 	// edge de-styled so a split pill still reads as one continuous shape.
 	const renderOnePill = (seg: {
 		pill: LanePill;
+		row: number;
 		key: string;
 		segStart: number;
 		segEnd: number;
@@ -1658,11 +1822,19 @@ export function V4Timeline({
 			<div
 				key={seg.key}
 				role={seg.interactive ? "button" : undefined}
+				data-region-id={p.id}
+				data-track-row={seg.row}
+				aria-label={
+					p.kind === "annotation"
+						? `${p.label}, ${t("tracks.annotation", { index: seg.row + 1 })}`
+						: p.label
+				}
 				tabIndex={seg.interactive ? 0 : undefined}
 				className={`${styles.lanePill} ${laneOf(p.kind)}${
 					compact ? ` ${styles.lanePillCompact}` : ""
-				}${seg.interactive && isPillSelected(p.id) ? ` ${styles.lanePillSel}` : ""}`}
+				}${seg.interactive && isPillSelected(p) ? ` ${styles.lanePillSel}` : ""}`}
 				style={{
+					top: REGION_LANE_PAD_PX + seg.row * REGION_ROW_STEP_PX,
 					left: `${pctAt(seg.segStart)}%`,
 					// Measured on the expanded ruler at BOTH ends: a region straddling a pause
 					// covers it, so its box has to grow by that pause and not merely slide.
@@ -1699,9 +1871,16 @@ export function V4Timeline({
 							}
 						: undefined
 				}
-				// The name on hover only where the pill cannot show it: a pill that draws its own
-				// label would repeat it.
-				title={seg.showContent && roomForLabel ? undefined : p.label}
+				// Annotations teach vertical dragging on the pill; other kinds only repeat
+				// their name when the pill is too narrow to draw it. A speed label carries the
+				// output duration and can be cut off well above that width, so it always repeats.
+				title={
+					p.kind === "annotation"
+						? `${p.label} — ${t("tracks.dragHint")}`
+						: seg.showContent && roomForLabel && p.kind !== "speed"
+							? undefined
+							: p.label
+				}
 			>
 				{seg.interactive ? (
 					<span
@@ -1727,13 +1906,35 @@ export function V4Timeline({
 		);
 	};
 
+	// Only annotations stack. Pack their live geometry once, for pills and lane height.
+	const effectiveAnnotations = useMemo(
+		() =>
+			annPills.map((p) => ({
+				...p,
+				...(activePillDrag?.id === p.id
+					? { start: activePillDrag.start, end: activePillDrag.end }
+					: {}),
+				layer: activePillDrag?.layers?.get(p.id) ?? p.layer,
+			})),
+		[annPills, activePillDrag],
+	);
+	const annotationRows = useMemo(
+		() =>
+			activePillDrag?.kind === "annotation"
+				? packRegionRows(effectiveAnnotations)
+				: savedAnnotationRows,
+		[effectiveAnnotations, savedAnnotationRows, activePillDrag?.kind],
+	);
+	useEffect(() => {
+		onAnnotationRowCountChange?.(annotationRows.rowCount);
+	}, [annotationRows.rowCount, onAnnotationRowCountChange]);
+
+	const liveSpan = <T extends { start: number; end: number }>(id: string, p: T): T =>
+		activePillDrag?.id === id ? { ...p, start: activePillDrag.start, end: activePillDrag.end } : p;
+
 	const renderPills = (pills: LanePill[], emptyLabel: string) => {
-		const effectivePills = pills.map((p) => {
-			if (activePillDrag && activePillDrag.id === p.id) {
-				return { ...p, start: activePillDrag.start, end: activePillDrag.end };
-			}
-			return p;
-		});
+		const annotations = pills === annPills;
+		const effectivePills = annotations ? effectiveAnnotations : pills.map((p) => liveSpan(p.id, p));
 		return (
 			<>
 				{effectivePills.length === 0 ? (
@@ -1775,6 +1976,7 @@ export function V4Timeline({
 									return [
 										renderOnePill({
 											pill: p,
+											row: annotations ? (annotationRows.rowOf.get(p.id) ?? 0) : 0,
 											key: `${p.id}__f${i}`,
 											segStart: c.timelineStartSec + f.localStartSec,
 											segEnd: c.timelineStartSec + f.localEndSec,
@@ -1794,6 +1996,7 @@ export function V4Timeline({
 					return [
 						renderOnePill({
 							pill: p,
+							row: annotations ? (annotationRows.rowOf.get(p.id) ?? 0) : 0,
 							key: p.id,
 							segStart: p.start,
 							segEnd: p.end,
@@ -1808,6 +2011,111 @@ export function V4Timeline({
 				})}
 			</>
 		);
+	};
+
+	// Each zoom's camera moves (#1028): the pill shows the hold, the zoom-in runs in the trail
+	// before it and the zoom-out in the trail after it, on the speed-aware clock the compositor
+	// uses. The part a trim or a clip junction cuts is hatched: the export jumps there instead of
+	// easing. The timeline's own end is no junction: nothing plays after it to jump to. Chained
+	// zooms get one pan trail between them instead of a zoom-out and a zoom-in. Display only,
+	// not a control. Hidden while a clip is dragged, when the pills split and slide.
+	const renderZoomTrails = () => {
+		if (clipDrag) return null;
+		const ms = (span: { start: number; end: number }) => ({
+			startMs: span.start * 1000,
+			endMs: span.end * 1000,
+		});
+		const speeds = speedRuns.map((r) => ({
+			id: r.ids[0],
+			speed: r.member.speed,
+			...ms(liveSpan(r.ids[0], r)),
+		}));
+		const trims = trimPills.map((p) => ms(liveSpan(p.id, p)));
+		const totalMs = total * 1000;
+		const sec = (cutMs: number) => (cutMs / 1000).toFixed(2);
+		const zooms = zoomRuns.map((r) => ms(liveSpan(r.ids[0], r)));
+		const junctions = clips
+			.filter((c) => c.timelineStartSec > 0)
+			.map((c) => ms({ start: c.timelineStartSec, end: c.timelineStartSec }));
+		const pans = chainedPans(zooms, speeds, [...trims, ...junctions]);
+		return zoomRuns.flatMap((r, i) => {
+			const zoom = zooms[i];
+			const pan = pans.find((p) => p.from === i);
+			const panned = pans.some((p) => p.to === i);
+			const moves = zoomTransitions({ ...zoom, scale: effectiveZoomScale(r.member) }, speeds);
+			const cut = transitionCutsMs(zoom, moves, trims, junctions);
+			const outUntilMs = Math.min(moves.outUntilMs, totalMs);
+			const zoomIn = {
+				side: "in",
+				fromMs: moves.inFromMs,
+				toMs: zoom.startMs,
+				cutFromMs: moves.inFromMs,
+				cutToMs: moves.inFromMs + cut.inMs,
+				text:
+					cut.inMs > 0
+						? t(cut.inByJunction ? "trails.zoomInJunction" : "trails.zoomInCut", {
+								seconds: sec(cut.inMs),
+							})
+						: t("trails.zoomIn"),
+			};
+			const trails = [
+				...(panned ? [] : [zoomIn]),
+				pan
+					? {
+							side: "pan",
+							fromMs: zoom.endMs,
+							toMs: Math.min(pan.untilMs, totalMs),
+							cutFromMs: 0,
+							cutToMs: 0,
+							text: t("trails.pan"),
+						}
+					: {
+							side: "out",
+							fromMs: zoom.endMs,
+							toMs: outUntilMs,
+							cutFromMs: moves.outUntilMs - cut.outMs,
+							cutToMs: outUntilMs,
+							text:
+								cut.outMs > 0
+									? t(cut.outByJunction ? "trails.zoomOutJunction" : "trails.zoomOutCut", {
+											seconds: sec(cut.outMs),
+										})
+									: t("trails.zoomOut"),
+						},
+			];
+			return trails
+				.filter((trail) => trail.toMs > trail.fromMs)
+				.map((trail) => {
+					const lengthMs = trail.toMs - trail.fromMs;
+					const cutMs = trail.cutToMs - trail.cutFromMs;
+					return (
+						<Tooltip key={`${r.ids[0]}:${trail.side}`} content={trail.text}>
+							<div
+								role="img"
+								aria-label={trail.text}
+								data-zoom-trail={trail.side}
+								className={`${styles.zoomTrail} ${styles.laneZoom}`}
+								style={{
+									top: 5,
+									left: `${pctAt(trail.fromMs / 1000)}%`,
+									width: `${pctOf(lengthMs / 1000)}%`,
+								}}
+							>
+								{cutMs > 0 ? (
+									<span
+										data-zoom-trail-cut=""
+										className={styles.zoomTrailCut}
+										style={{
+											left: `${((trail.cutFromMs - trail.fromMs) / lengthMs) * 100}%`,
+											width: `${(cutMs / lengthMs) * 100}%`,
+										}}
+									/>
+								) : null}
+							</div>
+						</Tooltip>
+					);
+				});
+		});
 	};
 
 	return (
@@ -1918,7 +2226,10 @@ export function V4Timeline({
 								    button's menu right next to it. */}
 									{tool.id === "comment" ? (
 										<Popover open={audioMenuOpen} onOpenChange={setAudioMenuOpen}>
-											<Tooltip content={t("toolbar.addAudioTooltip")}>
+											<Tooltip
+												content={t("toolbar.addAudioTooltip")}
+												shortcut={formatBinding(shortcuts.addAudio, isMac)}
+											>
 												<PopoverTrigger asChild>
 													<button
 														type="button"
@@ -2008,22 +2319,27 @@ export function V4Timeline({
 									<Crosshair size={16} />
 								</button>
 							</Tooltip>
-							{/* Absent, not greyed out, in a project with no camera: nothing to show full screen. */}
-							{hasAnyCamera ? (
+							<Popover open={canChangeLayout && layoutOpen} onOpenChange={setLayoutOpen}>
 								<Tooltip
-									content={t("buttons.addCameraFullscreen")}
+									content={t("layouts.changeHere")}
 									shortcut={formatBinding(shortcuts.addCameraFullscreen, isMac)}
 								>
-									<button
-										type="button"
-										className={styles.tlToolBtn}
-										aria-label={t("buttons.addCameraFullscreen")}
-										onClick={() => void tl.addCameraFullscreen(newRegionDurationSec())}
-									>
-										<Maximize2 size={16} />
-									</button>
+									<PopoverTrigger asChild>
+										<button
+											type="button"
+											className={styles.tlToolBtn}
+											aria-label={t("layouts.changeHere")}
+											disabled={!canChangeLayout}
+											data-testid="change-layout"
+										>
+											<PanelsTopLeft size={16} />
+										</button>
+									</PopoverTrigger>
 								</Tooltip>
-							) : null}
+								<PopoverContent align="start" style={{ width: 290 }}>
+									<LayoutChangeMenu tl={tl} onClose={() => setLayoutOpen(false)} />
+								</PopoverContent>
+							</Popover>
 							{/* Last, behind a divider: every button before it adds a region, this one
 							    clears them. Absent with its divider, not greyed out, when there is
 							    nothing to clear. One write in the store, so one Ctrl+Z restores every
@@ -2129,7 +2445,11 @@ export function V4Timeline({
 								    strings the pre-v4 timeline used, so the keys stay translated. The key
 								    is the live binding, formatted like the toolbar tooltip's chip, so a
 								    rebind in the shortcuts dialog moves the hint with it (#966). */}
-								<div className={styles.tlLane}>
+								<div
+									className={styles.tlLane}
+									data-track-kind="annotation"
+									style={{ height: regionLaneHeight(annotationRows.rowCount) }}
+								>
 									{renderPills(
 										annPills,
 										t("hints.pressAnnotation", {
@@ -2137,37 +2457,34 @@ export function V4Timeline({
 										}),
 									)}
 								</div>
-								<div className={styles.tlLane}>
+								<div className={styles.tlLane} data-track-kind="speed">
 									{renderPills(
 										speedPills,
 										t("hints.pressSpeed", { key: formatBinding(shortcuts.addSpeed, isMac) }),
 									)}
 								</div>
-								<div className={styles.tlLane}>
+								<div className={styles.tlLane} data-track-kind="trim">
 									{renderPills(
 										trimPills,
 										t("hints.pressTrim", { key: formatBinding(shortcuts.addTrim, isMac) }),
 									)}
 								</div>
-								<div className={styles.tlLane}>
+								<div className={styles.tlLane} data-track-kind="zoom">
+									{/* Its own provider, like the toolbar's: see the note there. */}
+									<TooltipProvider>{renderZoomTrails()}</TooltipProvider>
 									{renderPills(
 										zoomPills,
 										t("hints.pressZoom", { key: formatBinding(shortcuts.addZoom, isMac) }),
 									)}
 								</div>
-								<div className={styles.tlLane}>
-									{/* Advertising "Press C" on a project with no webcam invites a keystroke
-									    that `addCameraFullscreen` now refuses (#353). The toolbar button is
-									    already disabled; this keeps the lane from contradicting it. */}
-									{renderPills(
-										cameraFullscreenPills,
-										hasAnyCamera
-											? t("hints.pressCameraFullscreen", {
-													key: formatBinding(shortcuts.addCameraFullscreen, isMac),
-												})
-											: ts("layout.noWebcam"),
-									)}
-								</div>
+								<LayoutLane tl={tl} total={total} canvasRef={canvasRef} pxPerSec={pxPerSec} />
+								{/* Agent-written shader effects: one at a time, so one row. Only when the project
+								    has one: an agent writes them, nothing in the editor adds one, so an empty
+								    row would offer nothing. The shell grows by its height
+								    (`EFFECT_LANE_EXPANSION_PX`). */}
+								{tl.shaderEffectRanges.length > 0 ? (
+									<div className={styles.tlLane}>{renderPills(shaderEffectPills, "")}</div>
+								) : null}
 								{/* Imported audio tracks (issue #350). Always shown, like every other
 								    lane — "Add audio" is a toolbar peer of the region tools now (and
 								    has a keyboard shortcut), so an empty lane advertises the shortcut
@@ -2311,6 +2628,9 @@ export function V4Timeline({
 								// there is no arrangement that fits a button inside that — so while
 								// it is selected the controls step outside the box instead.
 								const narrow = boxLen * pxPerSec < NARROW_CLIP_PX;
+								const controlsLeft =
+									viewportWidthPx > 0 &&
+									(nav.end * total - boxStart - boxLen) * pxPerSec < NARROW_CLIP_CONTROLS_OUTSET_PX;
 								// The gutter is taken out of the card's own width below, so the
 								// room the label actually has is that much less than the span.
 								const durText = formatSec(dur);
@@ -2321,6 +2641,7 @@ export function V4Timeline({
 									<div
 										key={c.id}
 										data-clip-id={c.id}
+										data-controls-side={narrow ? (controlsLeft ? "left" : "right") : undefined}
 										className={`${styles.tlClip}${narrow ? ` ${styles.tlClipNarrow}` : ""}${
 											// Amber, because nobody shot it. Same token the mark it replaces
 											// used, so an insertion still reads as one at a glance.
@@ -2363,7 +2684,7 @@ export function V4Timeline({
 											assetDurationSec={asset?.durationSec}
 											sourceStartSec={c.sourceStartSec}
 											sourceEndSec={c.sourceEndSec ?? c.sourceStartSec + dur}
-											gain={audioGainScalar(settings.audioGainDb)}
+											gain={settings.recordingMuted ? 0 : audioGainScalar(settings.audioGainDb)}
 										/>
 										<div className={styles.tlClipLabel}>
 											<button

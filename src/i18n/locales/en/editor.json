@@ -49,6 +49,7 @@
 		"cameraCaptureUnavailable": "The camera could not be opened. Recording without it.",
 		"microphoneDefaulted": "The chosen microphone could not be identified. Recording the default input.",
 		"microphoneUnavailable": "This version of macOS can't record the microphone. Recording without it.",
+		"restartFailed": "The new recording could not start. The previous one was deleted.",
 		"permissionDenied": "Recording permission denied. Please allow screen recording.",
 		"accessibilityAllowAndRetry": "Allow Accessibility access for OpenScreen, then press record again to start the countdown.",
 		"cursorAccessibilityUnavailable": "Accessibility is off. Recording will continue, but cursor effects may be limited. Enable it in System Settings for full cursor effects.",
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Select a region to copy its attributes",
 		"nothingToPaste": "No attributes copied yet",
 		"pasteAssetMissing": "That audio track's file isn't in this project",
+		"pasteEffectOverlap": "Another effect already plays there: one effect at a time",
 		"kinds": {
 			"zoom": "Zoom",
 			"speed": "Speed",
@@ -140,7 +142,10 @@
 			"noScreensFound": "No screens found",
 			"noWindowsFound": "No windows found",
 			"cancel": "Cancel"
-		}
+		},
+		"recordingsFolder": "Recordings folder",
+		"resetRecordingsFolder": "Reset to default",
+		"recordingsFolderFailed": "Couldn't switch to that folder"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Open a project first",
@@ -163,6 +168,7 @@
 		"cpuBackendHint": "Running on the CPU: about 2× slower than on the GPU",
 		"noTranscript": "No transcript",
 		"regenerateAs": "Regenerate as",
+		"namesAndTerms": "Names and terms",
 		"auto": "Auto",
 		"regenerate": "Regenerate",
 		"regenerateTip": "Regenerate: transcribe again in the chosen language",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Export failed.",
 		"writingFile": "Writing file…",
 		"renderingFrames": "Exporting your video",
+		"renderingGif": "Exporting your GIF",
 		"framesEta": "Frame {{current}} of {{total}} · about {{eta}}s left",
 		"preparingEncoder": "Getting ready…",
 		"close": "Close",
@@ -209,7 +216,12 @@
 		"exportFailed": "Export failed",
 		"failedToWriteFile": "Failed to write file",
 		"qualityUpscaleWarning": "Upscale",
-		"nothingToExport": "Nothing to export — the timeline is empty."
+		"nothingToExport": "Nothing to export — the timeline is empty.",
+		"validationFailed": "The exported video could not be validated. The destination was not replaced. Try exporting again.",
+		"noReadableFrames": "No video frames were exported. Check that the clips contain readable video before exporting again.",
+		"cameraEnded": "Cannot export clip {{clip}}: the camera video ends before this clip starts. Record the camera again or remove its track before exporting.",
+		"cameraUnreadable": "Cannot export clip {{clip}}: the camera video has no readable frame at the clip’s start. Record the camera again or remove its track before exporting.",
+		"screenUnreadable": "Cannot export clip {{clip}}: the screen video cannot be read at the clip’s start. Check the recording or adjust the clip before exporting again."
 	},
 	"inspector": {
 		"resetFocusPoint": "Reset focus point",
@@ -223,7 +235,19 @@
 		"cropDescription": "Reframe the recording — pick an aspect ratio and zoom into the region you want to keep.",
 		"openCrop": "Open crop…",
 		"deleteRegion": "Delete region",
-		"freehandRendersAsBox": "In the export, the blur fills the rectangle around your freehand shape, so it may hide a little more than you drew."
+		"freehandRendersAsBox": "In the export, the blur fills the rectangle around your freehand shape, so it may hide a little more than you drew.",
+		"effectError": "Doesn't compile on this computer",
+		"effectTarget": "Applies to",
+		"effectTargetImage": "Image",
+		"effectTargetText": "Text",
+		"effectTargetBoth": "Both",
+		"effectCost": "Cost",
+		"effectTierLight": "Light",
+		"effectTierMedium": "Medium",
+		"effectTierHeavy": "Heavy",
+		"effectTierVeryHeavy": "Very heavy",
+		"effectCode": "Code",
+		"copyEffectCode": "Copy code"
 	},
 	"chat": {
 		"changeProvider": "Change provider",
@@ -268,7 +292,7 @@
 			"subtitle": "The chat edits your video by talking to a language model. Pick a provider you trust and connect an API key to get started.",
 			"feature1": "Cut silences, tighten pauses, drop filler words",
 			"feature2": "Add captions, zoom on the camera, generate a title",
-			"feature3": "Rewrite a section, rephrase, or split a clip on request",
+			"feature3": "Rewrite a section, rephrase, or rearrange clips on request",
 			"cta": "Set up a provider",
 			"disclaimer": "Your video's transcript will be sent to the provider you choose. Nothing is shared until you connect one."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Switch or create sessions",
 			"empty": "No conversations yet.",
 			"msgsCount": "{{count}} msgs · {{date}}"
-		}
+		},
+		"stop": "Stop",
+		"stopping": "Stopping…",
+		"stopped": "Stopped by you. Edits already applied have been kept.",
+		"stopFailed": "Could not stop the agent turn.",
+		"usageComplete": "{{tokens}} tokens",
+		"usagePartial": "{{tokens}} known tokens · incomplete",
+		"usageUnavailable": "Token usage unavailable",
+		"usageCoverage": "{{counted}} of {{calls}} model calls counted",
+		"usageInput": "Input: {{tokens}}",
+		"usageOutput": "Output: {{tokens}}",
+		"usageCachedInput": "Reported cached input: {{tokens}}",
+		"usageCacheCreation": "Reported cache creation input: {{tokens}}",
+		"usageReasoning": "Reported reasoning output: {{tokens}}",
+		"executionSteps": "Execution steps",
+		"stepStatus": {
+			"running": "Running",
+			"succeeded": "Succeeded",
+			"failed": "Failed",
+			"stopped": "Stopped"
+		},
+		"stepReasoning": "Reasoning"
 	},
 	"newProjectDialog": {
 		"title": "New project",
@@ -319,7 +364,15 @@
 		"openHint": "to open",
 		"browseFiles": "Browse files…",
 		"deleteProject": "Delete project",
-		"confirmDelete": "Delete this project? Your recordings are kept."
+		"confirmDelete": "Delete this project? Your recordings are kept.",
+		"confirmDeleteProject": "Delete this project?",
+		"alsoTrash": "Also move its recordings to the Trash ({{size}})",
+		"alsoRecycle": "Also move its recordings to the Recycle Bin ({{size}})",
+		"recordingsKeptFor": "Recordings used by {{projects}} are kept.",
+		"recordingsKeptUnreadable": "Some projects couldn't be read, so this project's recordings are kept.",
+		"trashFailed": "Couldn't move the recordings to the Trash. Delete them permanently?",
+		"recycleFailed": "Couldn't move the recordings to the Recycle Bin. Delete them permanently?",
+		"deletePermanently": "Delete permanently"
 	},
 	"editClipDialog": {
 		"title": "Edit clip",
@@ -330,20 +383,14 @@
 		"duration": "Final duration",
 		"reset": "Reset",
 		"apply": "Apply",
+		"rotation": "Rotation",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Turn the picture upside down, e.g. for a camera mounted overhead",
 		"pickClipTitle": "Choose a clip to edit",
 		"clipLabel": "Clip {{index}}",
 		"volume": "Volume",
 		"mute": "Mute"
-	},
-	"insertSourceDialog": {
-		"title": "Insert source",
-		"subtitle": "Where to place \"{{assetLabel}}\" on the timeline?",
-		"addBefore": "Add before",
-		"addBeforeDesc": "Insert the whole source before the target clip.",
-		"addAfter": "Add after",
-		"addAfterDesc": "Insert the whole source after the target clip.",
-		"split": "Split here and insert",
-		"splitDesc": "Split the target clip at the drop point and insert the source in between."
 	},
 	"cropDialog": {
 		"subtitle": "Drag the region or its handles to adjust the crop area"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Reasoning effort",
 		"apiKeyLabel": "API key",
 		"apiKeyHintStored": "Stored securely on this computer. Leave blank to keep the current key.",
-		"projectEditsLabel": "Project edits",
+		"projectEditsLabel": "Agent edits",
 		"projectEditsHint": "When off, the agent must ask before changing the timeline. Edits are always undoable.",
 		"allowAgentEdits": "Allow the agent to edit the project",
 		"disconnect": "Disconnect",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "MCP server",
-		"description": "Let MCP clients you run yourself, such as Claude Code or Codex, use the AI editing tools on the project open in the editor. They sign in with their own accounts; OpenScreen never sees them.",
+		"description": "Let MCP clients you run yourself, such as Claude Code or Codex, use the AI editing tools on any of your projects, not only the one open in the editor. They sign in with their own accounts; OpenScreen never sees them.",
 		"enableLabel": "Server",
 		"enable": "Enable MCP server",
-		"editsLabel": "Project edits",
-		"allowEdits": "Allow MCP clients to edit the project",
-		"editsHint": "Off by default: clients can read the project, and every edit they try is refused. When on, each edit is saved as it lands and can be undone.",
+		"editsLabel": "MCP edits",
+		"allowEdits": "Allow MCP clients to edit your projects, record and export",
+		"editsHint": "Off by default: clients can read your projects, and every edit, recording or export they try is refused. When on, each edit is saved as it lands; an edit to the project open in the editor can be undone there.",
 		"statusRunning": "Running",
 		"statusOff": "Off",
 		"statusError": "Not running",

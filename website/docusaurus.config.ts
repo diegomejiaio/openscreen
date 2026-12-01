@@ -333,13 +333,13 @@ export default async function createConfig(): Promise<Config> {
 		tagline: "A free, open-source screen recorder and editor.",
 		favicon: "img/logo-icon.png",
 
-		// Pages serves this from the custom domain's root, not from
-		// getopenscreen.github.io/openscreen/, so baseUrl has to be "/" — a project
-		// baseUrl would prefix every asset URL with a path the server has nothing at.
+		// Served from the custom domain's root, so baseUrl has to be "/": a
+		// project baseUrl would prefix every asset URL with a path the server has
+		// nothing at.
 		url: SITE_URL,
 		baseUrl: "/",
 
-		// Every page is emitted as <route>/index.html, and GitHub Pages 301s the
+		// Every page is emitted as <route>/index.html, and Cloudflare redirects the
 		// extensionless form to the trailing-slash one. Leaving this unset makes
 		// Docusaurus advertise the pre-redirect URL in both <link rel="canonical">
 		// and sitemap.xml, so every indexed URL costs a crawler an extra hop to a
@@ -407,6 +407,9 @@ export default async function createConfig(): Promise<Config> {
 			},
 		},
 
+		// Audience and download measurement (PostHog, cookieless).
+		clientModules: ["./src/analytics.ts"],
+
 		headTags: [
 			{
 				tagName: "link",
@@ -439,11 +442,13 @@ export default async function createConfig(): Promise<Config> {
 					// for a renamed tag: a translated build has no blog, so that copy
 					// would be the only thing under /fr/blog/, a page nothing links to,
 					// redirecting a French URL to an English one. /fr/discord/ would be
-					// a second, unlinked copy of the invite redirect, and crawlers read
-					// llms.txt and robots.txt at the root only. The rest (img, video)
-					// stays: pages resolve images through the locale's baseUrl.
+					// a second, unlinked copy of the invite redirect, crawlers read
+					// llms.txt and robots.txt at the root only, and Cloudflare reads
+					// _headers there only, serving any other copy as a public file. The
+					// rest (img, video) stays: pages resolve images through the locale's
+					// baseUrl.
 					if (LOCALE !== "en") {
-						for (const entry of [BLOG_PATH, "discord", "llms.txt", "robots.txt"]) {
+						for (const entry of [BLOG_PATH, "discord", "llms.txt", "robots.txt", "_headers"]) {
 							await rm(path.join(outDir, entry), { recursive: true, force: true });
 						}
 					}
@@ -648,20 +653,29 @@ export default async function createConfig(): Promise<Config> {
 							},
 					{
 						href: `${REPO_URL}/blob/main/ROADMAP.md`,
+						// No noreferrer on links to our own repo: GitHub then credits the visit to the site.
+						rel: "noopener",
 						label: "Roadmap",
-						position: "left",
-					},
-					{
-						href: DISCORD_URL,
-						label: "Discord",
 						position: "left",
 					},
 					{ type: "localeDropdown", position: "right" },
 					{
+						// A community link, so it sits with GitHub's and in the same style, not
+						// among the site's own pages on the left.
 						type: "html",
 						position: "right",
 						value:
-							`<a class="navbar-github-link" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">` +
+							`<a class="navbar-github-link" href="${DISCORD_URL}" target="_blank" rel="noopener">` +
+							'<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>' +
+							"Discord</a>",
+					},
+					{
+						type: "html",
+						position: "right",
+						// Kept in the bar on phones, where it replaces Downloads (custom.css).
+						className: "navbar-github-item",
+						value:
+							`<a class="navbar-github-link" href="${REPO_URL}" target="_blank" rel="noopener">` +
 							// GitHub's own mark (Octicons `mark-github`), not a generic code glyph: the item
 							// is one of several in the navbar and the logo is what makes it findable at a
 							// glance. Inline for the same reason as the star above — no widget, no request.

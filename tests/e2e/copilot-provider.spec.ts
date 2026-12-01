@@ -157,6 +157,7 @@ test("Copilot desktop provider uses local login and only editor tools", async ()
 				domain: "aiEdition",
 				action: "chat.run",
 				payload: {
+					runId: "copilot-smoke-run-1",
 					projectId: "copilot-smoke",
 					sessionId: session.id,
 					document,

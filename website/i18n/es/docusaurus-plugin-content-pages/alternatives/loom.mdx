@@ -22,7 +22,7 @@ Esta página la publica el proyecto OpenScreen. Los datos sobre Loom vienen del 
 | Precio | Gratis, incluido el uso comercial | Starter gratis. Business 18 USD por usuario al mes, o 15 USD al mes con pago anual. Business + AI 24 USD, o 20 USD al mes con pago anual. Enterprise a través de ventas (a septiembre de 2026) |
 | Límites del plan gratuito | Ninguno. Sin tope de duración de grabación ni de número de videos | Starter: 25 videos por persona, 5 minutos por grabación, hasta 720p, sin descarga de videos (a septiembre de 2026) |
 | Código fuente | Código abierto, licencia MIT | Propietario |
-| Plataformas de escritorio | Windows 10 (1903 o posterior) y 11, x64. macOS 13 o posterior, Apple Silicon e Intel. Linux, x64 | Windows 10 o posterior y macOS 12.3 o posterior. Sin app para Linux ni ChromeOS (a septiembre de 2026) |
+| Plataformas de escritorio | Windows 10 (1903 o posterior) y 11, x64 y ARM64. macOS 13 o posterior, Apple Silicon e Intel. Linux, x64 | Windows 10 o posterior y macOS 12.3 o posterior. Sin app para Linux ni ChromeOS (a septiembre de 2026) |
 | Otras formas de grabar | La app de escritorio, más una interfaz de línea de comandos | Extensión de Chrome, y apps para iOS y Android (a septiembre de 2026) |
 | Dónde vive el video | Un archivo en tu disco | La nube de Loom. Los planes de pago pueden descargarlo como MP4 (a septiembre de 2026) |
 | Velocidad de subida | No es un factor. La captura y la exportación se ejecutan en tu equipo | Su guía de solución de problemas pide al menos 5 Mbps de subida para grabar con éxito |
@@ -54,14 +54,14 @@ Coinciden más en la grabación que en la forma de compartir. Nada de lo siguien
 ### Local por defecto {#local-by-default}
 
 - **El archivo es tuyo desde el principio.** La grabación llega a tu disco, y la exportación escribe un MP4 en H.264 a 720p, 1080p o tamaño de origen, hasta 60 fps, o un GIF, sin marca de agua. Loom conserva los videos en su nube. Su MP4 descargado mantiene tus recortes pero deja fuera los subtítulos cerrados, los capítulos, las llamadas a la acción y la eliminación de muletillas y silencios. Consulta [Exportación](/docs/export/).
-- **Tu velocidad de subida no importa.** La guía de solución de problemas de Loom pide al menos 5 Mbps de subida para grabar con éxito. OpenScreen no tiene cuenta, ni servidor propio, ni analíticas. Las [preguntas frecuentes](/docs/faq/#does-openscreen-work-offline) enumeran las pocas conexiones que sigue haciendo.
+- **Tu velocidad de subida no importa.** La guía de solución de problemas de Loom pide al menos 5 Mbps de subida para grabar con éxito. OpenScreen no tiene cuenta ni servidor propio. Su único informe es un recuento diario anónimo de instalaciones activas, que puedes desactivar. Las [preguntas frecuentes](/docs/faq/#does-openscreen-work-offline) enumeran las pocas conexiones que sigue haciendo.
 - **Transcripción en tu equipo.** Whisper se ejecuta en local con un modelo de unos 264 MB, descargado una vez, y después funciona sin conexión. Detecta el idioma, o eliges uno entre 100. Los subtítulos se incrustan en el video. Más en [subtítulos](/features/captions/).
 - **IA solo si la conectas.** La edición por chat es opcional y funciona con tu propia clave para Claude, OpenAI, Gemini, Mistral, OpenRouter, MiniMax o cualquier endpoint compatible con OpenAI. Está desactivada hasta que conectas un proveedor, y cada cambio se aplica como una edición común que se puede deshacer. Las funciones de IA de Loom envían transcripciones a OpenAI como texto, y Google Gemini recibe video y audio para armar sus planes de acción para agentes de IA. Consulta [Edición con IA](/docs/ai-editing/).
 
 ### Acabado para demos {#demo-polish}
 
 - **Zooms automáticos.** **Mejora automática → Zooms automáticos** coloca los zooms en los clics grabados, sin llamadas de red ni modelo. El cursor se graba como datos, así que puedes redimensionarlo y suavizarlo después de la toma y agregar un rebote al clic. La guía de edición de Loom no documenta zoom automático. Más en [zoom automático](/features/auto-zoom/).
-- **Ninguna herramienta de edición detrás de un plan.** Loom reparte la edición por plan. En OpenScreen, una sola instalación tiene la línea de tiempo multiclip con recorte por clip, cambios de velocidad de 0,1× a 100×, texto con seis animaciones, flechas en ocho direcciones, imágenes, regiones de desenfoque, pistas de voz en off y música, fondos con relleno y sombra, y salida en 16:9, 9:16, 1:1 y otras relaciones de aspecto. Consulta [Edición y línea de tiempo](/docs/editing-timeline/).
+- **Ninguna herramienta de edición detrás de un plan.** Loom reparte la edición por plan. En OpenScreen, una sola instalación tiene la línea de tiempo multiclip con recorte por clip, cambios de velocidad de 0,25× a 16×, texto con seis animaciones, flechas en ocho direcciones, imágenes, regiones de desenfoque, pistas de voz en off y música, fondos con relleno y sombra, y salida en 16:9, 9:16, 1:1 y otras relaciones de aspecto. Consulta [Edición y línea de tiempo](/docs/editing-timeline/).
 - **Una interfaz de línea de comandos.** Scripts y agentes de código pueden manejar OpenScreen desde su [línea de comandos](/docs/cli/).
 
 ## Cuándo Loom es la mejor opción {#when-loom-is-the-better-choice}
@@ -76,7 +76,7 @@ Los detalles de los planes de Loom en esta sección son a septiembre de 2026.
 ## Primeros pasos {#getting-started}
 
 1. Descarga OpenScreen desde la [página de descargas](/download/). En Linux, elige el AppImage, `.deb`, `.rpm` o `.pacman`, o usa el flake de Nix.
-2. Sigue la [instalación](/docs/installation/). En macOS, concede los permisos desde la ventana que se abre en el primer inicio. En Linux, la grabación necesita PipeWire y `xdg-desktop-portal`, y los [clics del mouse en Wayland](/docs/installation/#mouse-clicks-on-wayland) necesitan que tu usuario esté en el grupo `input`.
+2. Sigue la [instalación](/docs/installation/). En macOS, concede los permisos desde la ventana que se abre en el primer inicio. En Linux, la grabación necesita PipeWire y `xdg-desktop-portal`, y los [clics del mouse en Wayland](/docs/installation/#mouse-clicks-on-wayland) necesitan acceso de lectura al mouse, mediante una regla de udev (recomendada) o el grupo `input`.
 3. Haz una primera grabación con el [inicio rápido](/docs/quick-start/), expórtala como MP4 y comparte el archivo donde ya trabaje tu equipo.
 
 ¿Comparas también otras herramientas? Consulta la [alternativa a Screen Studio](/alternatives/screen-studio/), [OpenScreen frente a Cap](/compare/openscreen-vs-cap/), [OpenScreen frente a OBS Studio](/compare/openscreen-vs-obs/) y la [alternativa a Camtasia](/alternatives/camtasia/), o vuelve a la [página de inicio de OpenScreen](/).
@@ -95,6 +95,6 @@ Datos de Loom, verificados en septiembre de 2026:
 - Repositorios públicos, ninguno es la app: [github.com/loomhq](https://github.com/loomhq)
 - Propiedad de Atlassian: [atlassian.com/blog/announcements/atlassian-acquires-loom](https://www.atlassian.com/blog/announcements/atlassian-acquires-loom) (con fecha del 12 de octubre de 2023)
 
-Los datos de OpenScreen describen la versión 1.11.0 y enlazan con su documentación arriba.
+Los datos de OpenScreen describen la versión 2.1.0 y enlazan con su documentación arriba.
 
 Loom es una marca comercial de su propietario. OpenScreen es un proyecto independiente y no está afiliado a Loom ni a Atlassian, ni cuenta con su respaldo.

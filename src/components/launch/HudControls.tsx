@@ -1,5 +1,22 @@
-import { Check, Languages, NotepadText, Settings } from "lucide-react";
-import { createContext, memo, type ReactElement, useContext, useRef, useState } from "react";
+import {
+	Check,
+	CircleArrowDown,
+	Eye,
+	EyeOff,
+	Languages,
+	NotepadText,
+	Settings,
+} from "lucide-react";
+import {
+	createContext,
+	memo,
+	type ReactElement,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import { moveMenuFocus } from "@/lib/menuKeyboard";
 import { formatTimePadded } from "../../utils/timeUtils";
 import { Button } from "../ui/button";
 import { TOOLTIP_GAP_PX, Tooltip } from "../ui/tooltip";
@@ -98,6 +115,10 @@ const hudFocusClasses =
 // Hover is a white wash rather than a darker grey: #1a1e25 on the #14171c bar
 // was all but invisible.
 const hudIconBtnClasses = `flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent cursor-pointer text-[#828c99] transition-all duration-150 hover:bg-white/[0.08] hover:text-[#f5f7fa] active:scale-95 ${hudDisabledClasses} ${hudFocusClasses} ${styles.electronNoDrag}`;
+
+// The icon button in blue, spelled out: appending a second `text-*` to the class above would
+// leave the winner to the order Tailwind happens to emit the two rules in.
+const hudUpdateBtnClasses = `flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent cursor-pointer text-[#60a5fa] transition-all duration-150 hover:bg-white/[0.08] hover:text-[#93c5fd] active:scale-95 ${hudFocusClasses} ${styles.electronNoDrag}`;
 
 const hudAuxIconBtnClasses = `flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent cursor-pointer text-[#9aa3ae] transition-colors duration-150 hover:bg-white/[0.08] hover:text-[#f5f7fa] ${hudDisabledClasses} ${hudFocusClasses}`;
 
@@ -287,6 +308,38 @@ export const HudMicButton = memo(function HudMicButton({
 		</HudTooltip>
 	);
 });
+
+export function HudCameraPreviewButton({
+	visible,
+	disabled,
+	label,
+	onClick,
+}: {
+	visible: boolean;
+	disabled: boolean;
+	label: string;
+	onClick: () => void;
+}) {
+	return (
+		<HudTooltip content={label}>
+			<button
+				type="button"
+				data-testid="launch-camera-preview-button"
+				className={`${hudIconBtnClasses} ${hudLockedClasses}`}
+				aria-label={label}
+				aria-pressed={visible}
+				aria-disabled={disabled || undefined}
+				onClick={disabled ? undefined : onClick}
+			>
+				{visible ? (
+					<Eye className="text-[#10b981]" size={ICON_SIZE} />
+				) : (
+					<EyeOff size={ICON_SIZE} />
+				)}
+			</button>
+		</HudTooltip>
+	);
+}
 
 export const HudCameraButton = memo(function HudCameraButton({
 	enabled,
@@ -496,6 +549,30 @@ export const HudNotesButton = memo(function HudNotesButton({
 	);
 });
 
+// Blue rather than the bar's green: green says "this toggle is on", and an update is not a toggle.
+// Icon only, so it fits the vertical bar as well as the horizontal one.
+export const HudUpdateButton = memo(function HudUpdateButton({
+	label,
+	onClick,
+}: {
+	label: string;
+	onClick: () => void;
+}) {
+	return (
+		<HudTooltip content={label}>
+			<button
+				type="button"
+				data-testid="launch-update-button"
+				aria-label={label}
+				className={hudUpdateBtnClasses}
+				onClick={onClick}
+			>
+				<CircleArrowDown size={ICON_SIZE} />
+			</button>
+		</HudTooltip>
+	);
+});
+
 export const HudRecordingControls = memo(function HudRecordingControls({
 	vertical,
 	paused,
@@ -663,12 +740,19 @@ export const HudLanguageMenu = memo(function HudLanguageMenu({
 	panelRef: (el: HTMLDivElement | null) => void;
 	onEnsureInteractive: () => void;
 }) {
+	// Into the list as it opens, on the language in use, so the arrows work straight away.
+	const activeItemRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		activeItemRef.current?.focus();
+	}, []);
+
 	return (
 		<div
 			ref={panelRef}
 			data-hud-interactive="true"
 			data-testid="hud-language-menu"
 			role="menu"
+			onKeyDown={moveMenuFocus}
 			className={`${styles.hudPopover} ${styles.hudPopoverScroll} ${styles.hudScrollbar} animate-mic-panel-in ${styles.electronNoDrag}`}
 			onPointerDown={(event) => event.stopPropagation()}
 			onPointerEnter={onEnsureInteractive}
@@ -680,6 +764,7 @@ export const HudLanguageMenu = memo(function HudLanguageMenu({
 			{locales.map((loc) => (
 				<button
 					key={loc}
+					ref={loc === activeLocale ? activeItemRef : undefined}
 					type="button"
 					role="menuitemradio"
 					aria-checked={loc === activeLocale}
@@ -701,6 +786,7 @@ export const HudNotice = memo(function HudNotice({
 	confirmLabel,
 	onDismiss,
 	onConfirm,
+	confirmOnEnter = false,
 }: {
 	title: string;
 	description: string;
@@ -708,7 +794,20 @@ export const HudNotice = memo(function HudNotice({
 	confirmLabel: string;
 	onDismiss: () => void;
 	onConfirm: () => void;
+	/** Enter confirms while no control has focus; a focused control keeps its own Enter. */
+	confirmOnEnter?: boolean;
 }) {
+	useEffect(() => {
+		if (!confirmOnEnter) return;
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Enter" || event.repeat || event.target !== document.body) return;
+			if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+			onConfirm();
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, [confirmOnEnter, onConfirm]);
+
 	return (
 		<div
 			data-hud-interactive="true"

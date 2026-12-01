@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
+
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/contexts/I18nContext";
 import { DEFAULT_TEXT_PLATE } from "../annotations/background";
+import { layoutRuns } from "../document/layout";
 import { type RegionKind, readSpeedRegions } from "../document/timeline";
 import type { AxcutDocument } from "../schema";
 import { axcutSchemaVersion, parseDocumentFile } from "../schema";
+import { coalesceRegionsForRuler } from "../timeline/timelineMap";
 import { useProjectStore } from "./projectStore";
 import { clearHistory, redo, undo } from "./undo";
 import { future, past } from "./undoStack";
@@ -74,7 +77,7 @@ const sampleDoc: AxcutDocument = {
 	// validator. Test fixtures model the post-hoist contract, so they read the version
 	// off `axcutSchemaVersion` instead of restating it.
 	// Annotated `AxcutDocument` rather than left to inference: the document type
-	// pins `schemaVersion` to the LITERAL 7 and `kind` to `"video"`, both of which
+	// pins `schemaVersion` to the LITERAL 8 and `kind` to `"video"`, both of which
 	// an unannotated object literal widens — and the annotation makes every
 	// required field (`cameraTrack`) a compile error when it is missing instead of
 	// a fixture that silently drifts from the schema.
@@ -125,6 +128,55 @@ const sampleDoc: AxcutDocument = {
 	audioTracks: [],
 	legacyEditor: null,
 };
+
+describe("layout authoring history", () => {
+	beforeEach(() => {
+		useProjectStore.getState().clear();
+		clearHistory();
+		bridgeMocks.save.mockReset();
+		bridgeMocks.save.mockImplementation(async (doc: AxcutDocument) => ({
+			success: true,
+			document: doc,
+		}));
+		useProjectStore.setState({ projectId: "proj_test", document: sampleDoc, currentTimeSec: 5 });
+	});
+	afterEach(() => {
+		useProjectStore.getState().clear();
+		clearHistory();
+	});
+	it("records each partition edit once and restores it with undo/redo", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addLayoutChange("no-webcam");
+		});
+		expect(result.current.layoutSegments.map((r) => r.start)).toEqual([0, 5]);
+		expect(past).toHaveLength(1);
+		const id = result.current.layoutSegments[1].ids[0];
+		await act(async () => {
+			await result.current.moveLayoutBoundary(id, 8);
+		});
+		expect(result.current.layoutSegments[1].start).toBe(8);
+		expect(past).toHaveLength(2);
+		act(() => undo());
+		expect(result.current.layoutSegments[1].start).toBe(5);
+		act(() => redo());
+		expect(result.current.layoutSegments[1].start).toBe(8);
+		await act(async () => {
+			await result.current.removeRegion("layout", id);
+		});
+		expect(result.current.layoutSegments).toHaveLength(1);
+		expect(past).toHaveLength(3);
+	});
+	it("does not record a failed layout save or alter the document", async () => {
+		bridgeMocks.save.mockResolvedValue({ success: false, error: "disk full" });
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addLayoutChange("no-webcam");
+		});
+		expect(useProjectStore.getState().document).toBe(sampleDoc);
+		expect(past).toHaveLength(0);
+	});
+});
 
 describe("useTimeline.insertClipAt background duration probe", () => {
 	beforeEach(() => {
@@ -449,6 +501,296 @@ describe("useTimeline backfills missing source dimensions on load", () => {
 		expect(bridgeMocks.save).not.toHaveBeenCalled();
 	});
 
+	// #1610: a long fragmented-MP4 take outlasted the 5 s probe, and that one failure was final
+	// for the session, so the editor stretched the picture. The backfill waits longer and
+	// tries again on a later document change.
+	it("waits longer than an insert probe and retries a failed probe on a later change", async () => {
+		probeVideoDimensionsMock.mockResolvedValueOnce(null);
+		const unprobed = { ...sampleDoc, assets: [{ ...sampleDoc.assets[0], video: undefined }] };
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: unprobed,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		await waitFor(() => expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(1));
+		expect(probeVideoDimensionsMock.mock.calls[0][1]).toBeGreaterThanOrEqual(60_000);
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(bridgeMocks.save).not.toHaveBeenCalled();
+
+		act(() => {
+			useProjectStore.setState({ document: { ...unprobed, zoomRanges: [] }, revision: 2 });
+		});
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+		expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(2);
+		const saved = useProjectStore.getState().document?.assets.find((a) => a.id === "asset_1");
+		expect(saved?.video).toMatchObject({ width: 1920, height: 1080 });
+	});
+
+	it("stops probing an unreadable file after a bounded number of attempts", async () => {
+		probeVideoDimensionsMock.mockResolvedValue(null);
+		const unprobed = { ...sampleDoc, assets: [{ ...sampleDoc.assets[0], video: undefined }] };
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: unprobed,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		for (let revision = 2; revision < 8; revision++) {
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 0));
+			});
+			act(() => {
+				useProjectStore.setState({ document: { ...unprobed, zoomRanges: [] }, revision });
+			});
+		}
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(3);
+		expect(bridgeMocks.save).not.toHaveBeenCalled();
+	});
+
+	// A successful probe whose save was deferred is not a failure: it must not use up the
+	// attempts, or a busy save queue would end the backfill for the session.
+	it("keeps retrying a successful probe whose save keeps timing out", async () => {
+		for (let i = 0; i < 3; i++) waitForDocumentSavesMock.mockResolvedValueOnce("timeout");
+		const unprobed = { ...sampleDoc, assets: [{ ...sampleDoc.assets[0], video: undefined }] };
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: unprobed,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		for (let revision = 2; revision < 5; revision++) {
+			await waitFor(() => expect(waitForDocumentSavesMock).toHaveBeenCalledTimes(revision - 1));
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 0));
+			});
+			act(() => {
+				useProjectStore.setState({ document: { ...unprobed, zoomRanges: [] }, revision });
+			});
+		}
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+		expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(4);
+	});
+
+	it("retries a successful probe whose save failed on a later change", async () => {
+		bridgeMocks.save.mockResolvedValueOnce({ success: false, error: "disk full" });
+		const unprobed = { ...sampleDoc, assets: [{ ...sampleDoc.assets[0], video: undefined }] };
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: unprobed,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		act(() => {
+			useProjectStore.setState({ document: { ...unprobed, zoomRanges: [] }, revision: 2 });
+		});
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(2));
+		const saved = useProjectStore.getState().document?.assets.find((a) => a.id === "asset_1");
+		expect(saved?.video).toMatchObject({ width: 1920, height: 1080 });
+	});
+
+	// A save that never settles must not hold the batch chain, or the asset stays reserved and
+	// no later change ever probes it again.
+	it("releases a batch whose save never settles once the deadline passes", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let settleHungSave!: () => void;
+		try {
+			bridgeMocks.save.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						settleHungSave = () => resolve({ success: false, error: "hung" });
+					}),
+			);
+			const unprobed = { ...sampleDoc, assets: [{ ...sampleDoc.assets[0], video: undefined }] };
+			useProjectStore.setState({
+				projectId: "proj_test",
+				document: unprobed,
+				revision: 1,
+				status: "ready",
+				error: null,
+			});
+			renderTimeline();
+			await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(10_000);
+			});
+			act(() => {
+				useProjectStore.setState({ document: { ...unprobed, zoomRanges: [] }, revision: 2 });
+			});
+			await waitFor(() => expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(2));
+			// Settle it so the store's in-flight count does not leak into the next test.
+			await act(async () => {
+				settleHungSave();
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(2));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// A run started while an earlier asset is still probing must not take a later asset of
+	// the first batch: it would be probed twice.
+	it("does not probe a queued asset again from a run started while the batch is out", async () => {
+		let resolveFirst!: (dims: { width: number; height: number }) => void;
+		probeVideoDimensionsMock.mockImplementation((url: string) =>
+			url.includes("first")
+				? new Promise((resolve) => {
+						resolveFirst = resolve;
+					})
+				: Promise.resolve({ width: 1280, height: 720 }),
+		);
+		const first = { ...sampleDoc.assets[0], originalPath: "/tmp/first.webm", video: undefined };
+		const second = {
+			...sampleDoc.assets[0],
+			id: "asset_2",
+			originalPath: "/tmp/second.webm",
+			video: undefined,
+		};
+		const twoAssets: AxcutDocument = {
+			...sampleDoc,
+			assets: [first, second],
+			timeline: {
+				...sampleDoc.timeline,
+				clips: [
+					...sampleDoc.timeline.clips,
+					{ ...sampleDoc.timeline.clips[0], id: "clip_b", assetId: "asset_2" },
+				],
+			},
+		};
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: twoAssets,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		await waitFor(() => expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(1));
+		act(() => {
+			useProjectStore.setState({ document: { ...twoAssets, zoomRanges: [] }, revision: 2 });
+		});
+		await act(async () => {
+			resolveFirst({ width: 1920, height: 1080 });
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+		const secondCalls = probeVideoDimensionsMock.mock.calls.filter(([url]) =>
+			String(url).includes("second"),
+		);
+		expect(secondCalls).toHaveLength(1);
+	});
+
+	// toFileUrl throws on a path it cannot encode. That must count as one failed probe, not
+	// strand the batch: the readable asset after it still gets its dims saved.
+	it("still saves the rest of the batch when one path cannot be turned into a URL", async () => {
+		const broken = {
+			...sampleDoc.assets[0],
+			originalPath: "/tmp/bad\uD800.webm",
+			video: undefined,
+		};
+		const readable = {
+			...sampleDoc.assets[0],
+			id: "asset_2",
+			originalPath: "/tmp/readable.webm",
+			video: undefined,
+		};
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: {
+				...sampleDoc,
+				assets: [broken, readable],
+				timeline: {
+					...sampleDoc.timeline,
+					clips: [
+						...sampleDoc.timeline.clips,
+						{ ...sampleDoc.timeline.clips[0], id: "clip_b", assetId: "asset_2" },
+					],
+				},
+			},
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(1));
+		const assets = useProjectStore.getState().document?.assets;
+		expect(assets?.find((a) => a.id === "asset_2")?.video).toMatchObject({ width: 1920 });
+		expect(assets?.find((a) => a.id === "asset_1")?.video).toBeUndefined();
+	});
+
+	// Two batches that wait on the same save must not both build on the same document: the
+	// second save would drop the first one's dimensions while that asset stays marked probed.
+	it("keeps both batches' dimensions when their saves would overlap", async () => {
+		let releaseSaves!: () => void;
+		const saves = new Promise<"drained">((resolve) => {
+			releaseSaves = () => resolve("drained");
+		});
+		waitForDocumentSavesMock.mockImplementationOnce(() => saves);
+		waitForDocumentSavesMock.mockImplementationOnce(() => saves);
+		const second = {
+			...sampleDoc.assets[0],
+			id: "asset_2",
+			originalPath: "/tmp/second.webm",
+			video: undefined,
+		};
+		const doc: AxcutDocument = {
+			...sampleDoc,
+			assets: [{ ...sampleDoc.assets[0], video: undefined }, second],
+		};
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: doc,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+		renderTimeline();
+		await waitFor(() => expect(waitForDocumentSavesMock).toHaveBeenCalledTimes(1));
+		// asset_2 enters the timeline while the first batch waits: a second batch probes it.
+		act(() => {
+			useProjectStore.setState({
+				document: {
+					...doc,
+					timeline: {
+						...doc.timeline,
+						clips: [
+							...doc.timeline.clips,
+							{ ...doc.timeline.clips[0], id: "clip_b", assetId: "asset_2" },
+						],
+					},
+				},
+				revision: 2,
+			});
+		});
+		await waitFor(() => expect(probeVideoDimensionsMock).toHaveBeenCalledTimes(2));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+			releaseSaves();
+		});
+		await waitFor(() => expect(bridgeMocks.save).toHaveBeenCalledTimes(2));
+		const assets = useProjectStore.getState().document?.assets;
+		expect(assets?.find((a) => a.id === "asset_1")?.video).toMatchObject({ width: 1920 });
+		expect(assets?.find((a) => a.id === "asset_2")?.video).toMatchObject({ width: 1920 });
+	});
+
 	it("does not re-probe a used asset with no reachable file more than once", async () => {
 		probeVideoDimensionsMock.mockResolvedValue(null); // probe fails (unreadable file)
 		useProjectStore.setState({
@@ -615,7 +957,10 @@ describe("useTimeline.applyClipEdit (Edit-clip modal)", () => {
 	it("stores the clip's volume and mute, and 0 dB / unmuted as absent fields", async () => {
 		const { result } = renderTimeline();
 		await act(async () => {
-			await result.current.applyClipEdit("clip_a", 0, 6, undefined, { gainDb: -12, muted: true });
+			await result.current.applyClipEdit("clip_a", 0, 6, undefined, undefined, {
+				gainDb: -12,
+				muted: true,
+			});
 		});
 		expect(useProjectStore.getState().document?.timeline.clips[0]).toMatchObject({
 			audioGainDb: -12,
@@ -630,11 +975,305 @@ describe("useTimeline.applyClipEdit (Edit-clip modal)", () => {
 			audioMuted: true,
 		});
 		await act(async () => {
-			await result.current.applyClipEdit("clip_a", 0, 5, undefined, { gainDb: 0, muted: false });
+			await result.current.applyClipEdit("clip_a", 0, 5, undefined, undefined, {
+				gainDb: 0,
+				muted: false,
+			});
 		});
 		const clip = useProjectStore.getState().document?.timeline.clips[0];
 		expect(clip).not.toHaveProperty("audioGainDb");
 		expect(clip).not.toHaveProperty("audioMuted");
+	});
+
+	it("sets, keeps and removes the rotation in one save each", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 6, undefined, 180);
+		});
+		expect(useProjectStore.getState().document?.timeline.clips[0].rotation).toBe(180);
+		expect(bridgeMocks.save).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 6);
+		});
+		expect(useProjectStore.getState().document?.timeline.clips[0].rotation).toBe(180);
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 6, undefined, 0);
+		});
+		expect(useProjectStore.getState().document?.timeline.clips[0]).not.toHaveProperty("rotation");
+	});
+
+	// A stored zoom focus is where the viewer sees it: turning the clip moves that content to
+	// the mirrored point, so the clip's own zooms must follow it.
+	it("mirrors the focus of the turned clip's zooms in the same save, and only those", async () => {
+		// Not contiguous in the source with clip_a, or the two would merge into one clip.
+		const clipB = {
+			...sampleDoc.timeline.clips[0],
+			id: "clip_b",
+			sourceStartSec: 15,
+			sourceEndSec: 25,
+			timelineStartSec: 10,
+			timelineEndSec: 20,
+		};
+		const zoomA = { ...anchoredZoom("z_a", 2, 3), focus: { cx: 0.2, cy: 0.75 } };
+		const zoomB = {
+			...anchoredZoom("z_b", 17, 18),
+			startMs: 12000,
+			endMs: 13000,
+			clipId: "clip_b",
+			focus: { cx: 0.2, cy: 0.75 },
+		};
+		useProjectStore.setState({
+			document: {
+				...sampleDoc,
+				timeline: { ...sampleDoc.timeline, clips: [sampleDoc.timeline.clips[0], clipB] },
+				zoomRanges: [zoomA, zoomB],
+			},
+		});
+		const focusOf = (id: string) =>
+			useProjectStore.getState().document?.zoomRanges.find((z) => z.id === id)?.focus;
+		const { result } = renderTimeline();
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		expect(focusOf("z_a")?.cx).toBeCloseTo(0.8, 9);
+		expect(focusOf("z_a")?.cy).toBeCloseTo(0.25, 9);
+		expect(focusOf("z_b")).toEqual({ cx: 0.2, cy: 0.75 });
+		expect(bridgeMocks.save).toHaveBeenCalledTimes(1);
+
+		// Unchanged rotation: no mirroring.
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		expect(focusOf("z_a")?.cx).toBeCloseTo(0.8, 9);
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 0);
+		});
+		expect(focusOf("z_a")?.cx).toBeCloseTo(0.2, 9);
+		expect(focusOf("z_a")?.cy).toBeCloseTo(0.75, 9);
+		expect(focusOf("z_b")).toEqual({ cx: 0.2, cy: 0.75 });
+	});
+
+	// A footage-space privacy blur must stay on what it hides: turning the clip moves that
+	// content to the mirrored box. Frame-space annotations and other types do not turn.
+	it("mirrors the turned clip's footage-space blurs in the same save, and only those", async () => {
+		const clipB = {
+			...sampleDoc.timeline.clips[0],
+			id: "clip_b",
+			sourceStartSec: 15,
+			sourceEndSec: 25,
+			timelineStartSec: 10,
+			timelineEndSec: 20,
+		};
+		const annotation = (
+			id: string,
+			clipId: string,
+			type: "blur" | "text",
+			space?: "frame",
+		): AxcutDocument["annotations"][number] => ({
+			id,
+			startMs: clipId === "clip_a" ? 2000 : 12000,
+			endMs: clipId === "clip_a" ? 3000 : 13000,
+			clipId,
+			sourceStartSec: clipId === "clip_a" ? 2 : 17,
+			sourceEndSec: clipId === "clip_a" ? 3 : 18,
+			type,
+			content: "",
+			...(space ? { space } : {}),
+			position: { x: 10, y: 20 },
+			size: { width: 30, height: 15 },
+			style: {
+				color: "#ffffff",
+				backgroundColor: "transparent",
+				fontSize: 32,
+				fontFamily: "Inter",
+				fontWeight: "bold",
+				fontStyle: "normal",
+				textDecoration: "none",
+				textAlign: "center",
+				textAnimation: "none",
+			},
+			zIndex: 1,
+		});
+		useProjectStore.setState({
+			document: {
+				...sampleDoc,
+				timeline: { ...sampleDoc.timeline, clips: [sampleDoc.timeline.clips[0], clipB] },
+				zoomRanges: [],
+				annotations: [
+					annotation("blur_a", "clip_a", "blur"),
+					annotation("blur_frame", "clip_a", "blur", "frame"),
+					annotation("text_a", "clip_a", "text"),
+					annotation("blur_b", "clip_b", "blur"),
+				],
+			},
+		});
+		const boxOf = (id: string) => {
+			const a = useProjectStore.getState().document?.annotations.find((r) => r.id === id);
+			return { position: a?.position, size: a?.size };
+		};
+		const untouched = { position: { x: 10, y: 20 }, size: { width: 30, height: 15 } };
+		const { result } = renderTimeline();
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		expect(boxOf("blur_a").position?.x).toBeCloseTo(60, 9);
+		expect(boxOf("blur_a").position?.y).toBeCloseTo(65, 9);
+		expect(boxOf("blur_a").size).toEqual({ width: 30, height: 15 });
+		expect(boxOf("blur_frame")).toEqual(untouched);
+		expect(boxOf("text_a")).toEqual(untouched);
+		expect(boxOf("blur_b")).toEqual(untouched);
+		expect(bridgeMocks.save).toHaveBeenCalledTimes(1);
+
+		// Unchanged rotation: no mirroring.
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		expect(boxOf("blur_a").position?.x).toBeCloseTo(60, 9);
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 0);
+		});
+		expect(boxOf("blur_a").position?.x).toBeCloseTo(10, 9);
+		expect(boxOf("blur_a").position?.y).toBeCloseTo(20, 9);
+		expect(boxOf("blur_b")).toEqual(untouched);
+	});
+
+	it("keeps a blur flush against the far edge at 0 when the clip turns", async () => {
+		// 100 - 89.9 - 10.1 is -5.3e-15 in floating point; a blur below 0 fails the schema.
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		const blur: AxcutDocument["annotations"][number] = {
+			id: "blur_edge",
+			startMs: 2000,
+			endMs: 3000,
+			clipId: "clip_a",
+			sourceStartSec: 2,
+			sourceEndSec: 3,
+			type: "blur",
+			content: "",
+			position: { x: 89.9, y: 89.9 },
+			size: { width: 10.1, height: 10.1 },
+			style: {
+				color: "#ffffff",
+				backgroundColor: "transparent",
+				fontSize: 32,
+				fontFamily: "Inter",
+				fontWeight: "bold",
+				fontStyle: "normal",
+				textDecoration: "none",
+				textAlign: "center",
+				textAnimation: "none",
+			},
+			zIndex: 1,
+		};
+		useProjectStore.setState({ document: { ...doc, annotations: [blur] } });
+		const { result } = renderTimeline();
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		const saved = useProjectStore.getState().document?.annotations[0];
+		expect(saved?.position).toEqual({ x: 0, y: 0 });
+	});
+
+	// The outline of a freehand blur turns with its box, or the mosaic lands next to what it
+	// was drawn over and that content shows in the clear.
+	it("mirrors a turned freehand blur's outline with its box", async () => {
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		const blur: AxcutDocument["annotations"][number] = {
+			id: "blur_freehand",
+			startMs: 2000,
+			endMs: 3000,
+			clipId: "clip_a",
+			sourceStartSec: 2,
+			sourceEndSec: 3,
+			type: "blur",
+			content: "",
+			position: { x: 10, y: 20 },
+			size: { width: 30, height: 15 },
+			style: {
+				color: "#ffffff",
+				backgroundColor: "transparent",
+				fontSize: 32,
+				fontFamily: "Inter",
+				fontWeight: "bold",
+				fontStyle: "normal",
+				textDecoration: "none",
+				textAlign: "center",
+				textAnimation: "none",
+			},
+			zIndex: 1,
+			blurData: {
+				type: "mosaic",
+				shape: "freehand",
+				color: "black",
+				intensity: 12,
+				blockSize: 20,
+				freehandPoints: [
+					{ x: 0, y: 10 },
+					{ x: 75, y: 0 },
+					{ x: 100, y: 90 },
+				],
+			},
+		};
+		useProjectStore.setState({ document: { ...doc, annotations: [blur] } });
+		const { result } = renderTimeline();
+		const saved = () => useProjectStore.getState().document?.annotations[0];
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 180);
+		});
+		expect(saved()?.blurData?.freehandPoints).toEqual([
+			{ x: 100, y: 90 },
+			{ x: 25, y: 100 },
+			{ x: 0, y: 10 },
+		]);
+		expect(saved()?.blurData).toMatchObject({ shape: "freehand", color: "black", blockSize: 20 });
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_a", 0, 10, undefined, 0);
+		});
+		expect(saved()?.blurData?.freehandPoints).toEqual(blur.blurData?.freehandPoints);
+	});
+
+	// Trimming a clip so its media meets an upright neighbour and turning it in the same Apply
+	// must leave two clips: the join may only see the clip as it is after the edit.
+	it("keeps the rotation when the same Apply makes the clip's media meet a neighbour", async () => {
+		const clipA = {
+			...sampleDoc.timeline.clips[0],
+			sourceStartSec: 0,
+			sourceEndSec: 10,
+			timelineStartSec: 0,
+			timelineEndSec: 10,
+		};
+		const clipB = {
+			...clipA,
+			id: "clip_b",
+			sourceStartSec: 12,
+			sourceEndSec: 20,
+			timelineStartSec: 10,
+			timelineEndSec: 18,
+		};
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		useProjectStore.setState({
+			document: {
+				...doc,
+				timeline: { ...doc.timeline, clips: [clipA, clipB] },
+				zoomRanges: [],
+			},
+		});
+		const { result } = renderTimeline();
+
+		await act(async () => {
+			await result.current.applyClipEdit("clip_b", 10, 20, undefined, 180);
+		});
+		const clips = useProjectStore.getState().document?.timeline.clips;
+		expect(clips?.map((c) => [c.id, c.sourceStartSec, c.sourceEndSec, c.rotation])).toEqual([
+			["clip_a", 0, 10, undefined],
+			["clip_b", 10, 20, 180],
+		]);
 	});
 });
 
@@ -696,11 +1335,117 @@ describe("useTimeline.addCameraFullscreen (camera gate)", () => {
 		await act(async () => {
 			await result.current.addCameraFullscreen();
 		});
-		const legacy = useProjectStore.getState().document?.legacyEditor as Record<string, unknown>;
-		const regions = legacy.cameraFullscreenRegions as Array<{ startMs: number; endMs: number }>;
+		const regions =
+			useProjectStore
+				.getState()
+				.document?.layoutRegions?.filter((r) => r.preset === "camera-only") ?? [];
 		expect(regions).toHaveLength(1);
 		// 2s at the playhead (currentTimeSec = 1), the shared default.
 		expect(regions[0]).toMatchObject({ startMs: 1000, endMs: 3000 });
+	});
+});
+
+describe("useTimeline shader effects (the Effects lane and its inspector)", () => {
+	const effect = {
+		id: "fx_1",
+		name: "Dim",
+		description: "",
+		contract: 1,
+		code: "fn effect(uv: vec2<f32>) -> vec4<f32> { return frame(uv) * params.level; }",
+		params: [
+			{ type: "number" as const, name: "level", label: "Level", default: 1, min: 0, max: 2 },
+		],
+		origin: "agent" as const,
+	};
+	const range = (id: string, startMs: number, endMs: number) => ({
+		id,
+		startMs,
+		endMs,
+		clipId: "clip_a",
+		sourceStartSec: startMs / 1000,
+		sourceEndSec: endMs / 1000,
+		effectId: "fx_1",
+		values: {},
+		target: "image" as const,
+	});
+	const effectDoc: AxcutDocument = {
+		...sampleDoc,
+		shaderEffects: [effect],
+		// Another value on the second, so it stays a pill of its own beside the first.
+		shaderEffectRanges: [
+			range("fxr_1", 1000, 3000),
+			{ ...range("fxr_2", 5000, 7000), values: { level: 0.5 } },
+		],
+	};
+	const ranges = () => useProjectStore.getState().document?.shaderEffectRanges ?? [];
+
+	beforeEach(() => {
+		useProjectStore.getState().clear();
+		clearHistory();
+		for (const mock of Object.values(bridgeMocks)) mock.mockReset();
+		bridgeMocks.save.mockImplementation(async (doc: typeof sampleDoc) => ({
+			success: true,
+			document: doc,
+		}));
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: effectDoc,
+			currentTimeSec: 1,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+	});
+
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("moves an effect up to its neighbour, never over it: one effect at a time", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.updateShaderEffectSpan("fxr_1", 2000, 6000);
+		});
+		const [moved, wall] = coalesceRegionsForRuler(ranges());
+		expect(moved.end).toBeLessThanOrEqual(5);
+		expect([wall.start, wall.end]).toEqual([5, 7]);
+	});
+
+	it("re-tunes a value live, then saves it as one undo step; retargets in one write", async () => {
+		const { result } = renderTimeline();
+		const before = past.length;
+		act(() => {
+			result.current.updateShaderEffectLive("fxr_1", { values: { level: 1.5 } });
+			result.current.updateShaderEffectLive("fxr_1", { values: { level: 0.5 } });
+		});
+		await act(async () => {
+			await result.current.commitShaderEffectChange();
+		});
+		expect(ranges().find((r) => r.id === "fxr_1")?.values).toEqual({ level: 0.5 });
+		expect(past.length).toBe(before + 1);
+		await act(async () => {
+			await result.current.updateShaderEffect("fxr_1", { target: "text", values: { level: 1 } });
+		});
+		// Back at its default, the value is not stored.
+		expect(ranges().find((r) => r.id === "fxr_1")).toMatchObject({ target: "text", values: {} });
+		await act(async () => {
+			await undo();
+			await undo();
+		});
+		expect(ranges().find((r) => r.id === "fxr_1")).toMatchObject({ target: "image", values: {} });
+	});
+
+	it("deletes effects in a batch, and their definition with the last", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.removeRegions([
+				{ kind: "shaderEffect", id: "fxr_1" },
+				{ kind: "shaderEffect", id: "fxr_2" },
+			]);
+		});
+		const doc = useProjectStore.getState().document;
+		expect(doc?.shaderEffectRanges).toEqual([]);
+		expect(doc?.shaderEffects).toEqual([]);
 	});
 });
 
@@ -758,12 +1503,152 @@ describe("useTimeline.addAnnotation", () => {
 		expect([position.x + size.width / 2, position.y + size.height / 2]).toEqual([50, 50]);
 		expect(annotation.style.backgroundColor).toBe(DEFAULT_TEXT_PLATE);
 	});
+
+	it("adds above the highest saved layer even after other annotations were deleted", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		act(() => {
+			useProjectStore.setState({
+				document: {
+					...doc,
+					annotations: [{ ...doc.annotations[0], zIndex: 12 }],
+				},
+			});
+		});
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		expect(useProjectStore.getState().document?.annotations.map((a) => a.zIndex)).toEqual([12, 13]);
+	});
+
+	it("moves above an overlapping annotation on an occupied track", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		const before = useProjectStore.getState().document as AxcutDocument;
+		const [low, high] = before.annotations;
+		await act(async () => {
+			await result.current.updateAnnotationSpan(low.id, 1500, 3500, { row: 0, direction: "up" });
+		});
+		const after = useProjectStore.getState().document as AxcutDocument;
+		expect(after.annotations.find((a) => a.id === high.id)).toMatchObject({ ...high, zIndex: 0 });
+		expect(after.annotations.find((a) => a.id === low.id)?.zIndex).toBe(1);
+	});
+
+	it("preserves saved compositing tie order on a horizontal move into an identical annotation", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		const original = doc.annotations[0];
+		act(() => {
+			useProjectStore.setState({
+				document: {
+					...doc,
+					annotations: [
+						original,
+						{
+							...original,
+							id: "second",
+							startMs: 5000,
+							endMs: 7000,
+							sourceStartSec: 5,
+							sourceEndSec: 7,
+						},
+					],
+				},
+			});
+		});
+		await act(async () => {
+			await result.current.updateAnnotationSpan("second", 2000, 4000);
+		});
+		const after = useProjectStore.getState().document as AxcutDocument;
+		expect(after.annotations.find((a) => a.id === original.id)).toEqual(original);
+		expect(after.annotations.find((a) => a.id === "second")).toMatchObject({
+			zIndex: original.zIndex,
+			startMs: 2000,
+			endMs: 4000,
+		});
+	});
+
+	it("moves down below an overlapping annotation with the same saved layer", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		const back = doc.annotations[0];
+		act(() => {
+			useProjectStore.setState({
+				document: { ...doc, annotations: [back, { ...back, id: "front" }] },
+			});
+		});
+		await act(async () => {
+			await result.current.updateAnnotationSpan("front", 2000, 4000, { row: 1, direction: "down" });
+		});
+		const annotations = useProjectStore.getState().document?.annotations ?? [];
+		expect(annotations.find((a) => a.id === "front")?.zIndex).toBe(0);
+		expect(annotations.find((a) => a.id === back.id)?.zIndex).toBe(1);
+	});
+
+	it("saves an overlapping span and bottom-layer move together and supports undo, redo and reload", async () => {
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		await act(async () => {
+			await result.current.addAnnotation();
+		});
+		const doc = useProjectStore.getState().document as AxcutDocument;
+		act(() => {
+			useProjectStore.setState({
+				document: {
+					...doc,
+					annotations: doc.annotations.map((a, i) => ({ ...a, zIndex: i })),
+				},
+			});
+		});
+		const before = useProjectStore.getState().document as AxcutDocument;
+		clearHistory();
+		bridgeMocks.save.mockClear();
+		const id = before.annotations[1].id;
+		await act(async () => {
+			await result.current.updateAnnotationSpan(id, 2000, 4000, { row: 1, direction: "down" });
+		});
+		const after = useProjectStore.getState().document as AxcutDocument;
+		expect(bridgeMocks.save).toHaveBeenCalledTimes(1);
+		expect(after.annotations.find((a) => a.id === id)).toMatchObject({
+			startMs: 2000,
+			endMs: 4000,
+			zIndex: 0,
+		});
+		expect(after.annotations.find((a) => a.id !== id)?.zIndex).toBe(1);
+		expect(parseDocumentFile(JSON.parse(JSON.stringify(after))).annotations).toEqual(
+			after.annotations,
+		);
+		await act(async () => {
+			await undo();
+		});
+		expect(useProjectStore.getState().document?.annotations).toEqual(before.annotations);
+		await act(async () => {
+			await redo();
+		});
+		expect(useProjectStore.getState().document?.annotations).toEqual(after.annotations);
+	});
 });
 
 // The Clear timeline button. Every edit region on every clip, one write; the content stays.
 describe("useTimeline.clearTimeline", () => {
 	type Timeline = ReturnType<typeof useTimeline>;
-	type EditKind = Exclude<RegionKind, "audio">;
+	type EditKind = Exclude<RegionKind, "audio" | "cameraFullscreen">;
 
 	// A Record rather than a list: a new region kind fails to compile here until this suite
 	// decides whether "Clear timeline" takes it. Each adder goes through the real hook, so
@@ -773,18 +1658,53 @@ describe("useTimeline.clearTimeline", () => {
 		trim: (tl) => tl.addTrim(),
 		annotation: (tl) => tl.addAnnotation(),
 		speed: (tl) => tl.addSpeed(),
-		cameraFullscreen: (tl) => tl.addCameraFullscreen(),
+		layout: (tl) => tl.addLayoutChange("no-webcam", 2),
+		// The editor has no effect lane: agents add effects, so this one is written as they do.
+		shaderEffect: async () => {
+			const doc = useProjectStore.getState().document as AxcutDocument;
+			const clip = doc.timeline.clips[0];
+			await useProjectStore.getState().saveDocument(
+				{
+					...doc,
+					shaderEffects: [
+						{
+							id: "fx_1",
+							name: "Pass-through",
+							description: "",
+							contract: 1,
+							code: "fn effect(uv: vec2<f32>) -> vec4<f32> { return frame(uv); }",
+							params: [],
+							origin: "agent",
+						},
+					],
+					shaderEffectRanges: [
+						{
+							id: "fxr_1",
+							startMs: 0,
+							endMs: 1000,
+							clipId: clip.id,
+							sourceStartSec: clip.sourceStartSec,
+							sourceEndSec: clip.sourceStartSec + 1,
+							effectId: "fx_1",
+							values: {},
+							target: "image",
+						},
+					],
+				},
+				{ history: true },
+			);
+		},
 	};
 	const editKinds = Object.keys(addOf) as EditKind[];
 
 	const regionCounts = (doc: AxcutDocument | null | undefined): Record<EditKind, number> => {
-		const legacy = (doc?.legacyEditor ?? {}) as { cameraFullscreenRegions?: unknown[] };
 		return {
 			zoom: doc?.zoomRanges.length ?? 0,
 			trim: doc?.timeline.trimRanges.length ?? 0,
 			annotation: doc?.annotations.length ?? 0,
 			speed: doc ? readSpeedRegions(doc).length : 0,
-			cameraFullscreen: legacy.cameraFullscreenRegions?.length ?? 0,
+			layout: doc ? Math.max(0, layoutRuns(doc).length - 1) : 0,
+			shaderEffect: doc?.shaderEffectRanges?.length ?? 0,
 		};
 	};
 	const noRegions: Record<EditKind, number> = {
@@ -792,7 +1712,8 @@ describe("useTimeline.clearTimeline", () => {
 		trim: 0,
 		annotation: 0,
 		speed: 0,
-		cameraFullscreen: 0,
+		layout: 0,
+		shaderEffect: 0,
 	};
 
 	// A project holding everything that is NOT an edit: two clips, a webcam, an imported
@@ -951,7 +1872,8 @@ describe("useTimeline.clearTimeline", () => {
 			trim: 1,
 			annotation: 1,
 			speed: 1,
-			cameraFullscreen: 1,
+			layout: 1,
+			shaderEffect: 1,
 		});
 
 		await act(async () => {
@@ -990,7 +1912,8 @@ describe("useTimeline.clearTimeline", () => {
 			trim: 1,
 			annotation: 1,
 			speed: 1,
-			cameraFullscreen: 1,
+			layout: 1,
+			shaderEffect: 1,
 		});
 
 		act(() => {
@@ -1188,6 +2111,79 @@ describe("useTimeline zoom modifiers (rotation + focus mode)", () => {
 		});
 
 		expect(useProjectStore.getState().document?.project.id).toBe("proj_other");
+	});
+});
+
+describe("useTimeline edits one region of a merged pill (#1017)", () => {
+	// One 4–13 s pill of two regions with the same properties: `zoom_x` on clip A, and
+	// `zoom_p` drawn across the A|B junction, stored as one fragment per clip.
+	const zoom = (id: string, clipId: string, startSec: number, endSec: number) => ({
+		id,
+		startMs: startSec * 1000,
+		endMs: endSec * 1000,
+		depth: 3 as const,
+		focus: { cx: 0.5, cy: 0.5 },
+		clipId,
+		// Both clips play the source at its own timeline position.
+		sourceStartSec: startSec,
+		sourceEndSec: endSec,
+	});
+	const clipA = sampleDoc.timeline.clips[0];
+	const docWithMergedPill: AxcutDocument = {
+		...sampleDoc,
+		timeline: {
+			...sampleDoc.timeline,
+			clips: [
+				clipA,
+				{
+					...clipA,
+					id: "clip_b",
+					sourceStartSec: 10,
+					sourceEndSec: 20,
+					timelineStartSec: 10,
+					timelineEndSec: 20,
+				},
+			],
+		},
+		zoomRanges: [
+			zoom("zoom_x", "clip_a", 4, 7),
+			zoom("zoom_p", "clip_a", 7, 10),
+			zoom("zoom_p_b", "clip_b", 10, 13),
+		],
+	};
+
+	beforeEach(() => {
+		useProjectStore.getState().clear();
+		for (const mock of Object.values(bridgeMocks)) mock.mockReset();
+		bridgeMocks.save.mockImplementation(async (doc: typeof sampleDoc) => ({
+			success: true,
+			document: doc,
+		}));
+		useProjectStore.setState({
+			projectId: "proj_test",
+			document: docWithMergedPill,
+			revision: 1,
+			status: "ready",
+			error: null,
+		});
+	});
+
+	it("changes the region picked and its fragments, not its look-alike, and the pill splits", async () => {
+		expect(coalesceRegionsForRuler(docWithMergedPill.zoomRanges)).toHaveLength(1);
+		const { result } = renderTimeline();
+		await act(async () => {
+			await result.current.updateZoomDepth("zoom_p_b", 2);
+		});
+		const zooms = useProjectStore.getState().document?.zoomRanges ?? [];
+		expect(zooms.map((z) => [z.id, z.depth])).toEqual([
+			["zoom_x", 3],
+			["zoom_p", 2],
+			["zoom_p_b", 2],
+		]);
+		expect(coalesceRegionsForRuler(zooms).map((p) => p.ids)).toEqual([
+			["zoom_x"],
+			["zoom_p", "zoom_p_b"],
+		]);
 	});
 });
 
@@ -2311,6 +3307,49 @@ describe("useTimeline audio tracks", () => {
 		});
 		const track = useProjectStore.getState().document?.audioTracks[0];
 		expect(track).toMatchObject({ startMs: 9000, endMs: 10_000 });
+	});
+
+	it("preserves the requested music tail when a UI body drag also carries its offset", async () => {
+		const { result } = renderTimeline();
+		let id = "";
+		await act(async () => {
+			id = (await result.current.addAudioTrack("audio_1", 0)) ?? "";
+		});
+		await act(async () => {
+			await result.current.placeAudioTrack(id, {
+				startMs: 5000,
+				endMs: 15_000,
+				offsetMs: 0,
+				mode: "move",
+			});
+		});
+		expect(useProjectStore.getState().document?.audioTracks[0]).toMatchObject({
+			startMs: 5000,
+			endMs: 10_000,
+			endOverflowMs: 25_000,
+		});
+	});
+
+	it("slips the source without clearing the retained tail or moving the pill", async () => {
+		const { result } = renderTimeline();
+		let id = "";
+		await act(async () => {
+			id = (await result.current.addAudioTrack("audio_1", 0, { spanSec: 20 })) ?? "";
+		});
+		await act(async () => {
+			await result.current.placeAudioTrack(id, {
+				startMs: 0,
+				endMs: 10_000,
+				offsetMs: 5000,
+				mode: "slip",
+			});
+		});
+		expect(useProjectStore.getState().document?.audioTracks[0]).toMatchObject({
+			startMs: 0,
+			endMs: 10_000,
+			offsetMs: 5000,
+			endOverflowMs: 10_000,
+		});
 	});
 
 	it("turning loop on fills the rest of the programme, in one undo step", async () => {

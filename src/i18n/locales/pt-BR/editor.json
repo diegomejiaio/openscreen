@@ -49,6 +49,7 @@
 		"cameraCaptureUnavailable": "Não foi possível abrir a câmera. Gravando sem ela.",
 		"microphoneDefaulted": "Não foi possível identificar o microfone escolhido. Gravando a entrada padrão.",
 		"microphoneUnavailable": "Esta versão do macOS não consegue gravar o microfone. Gravando sem ele.",
+		"restartFailed": "Não foi possível iniciar a nova gravação. A anterior foi excluída.",
 		"permissionDenied": "Permissão de gravação negada. Por favor, permita a gravação de tela.",
 		"accessibilityAllowAndRetry": "Permita o acesso de Acessibilidade para o OpenScreen e pressione gravar novamente para iniciar a contagem regressiva.",
 		"cursorAccessibilityUnavailable": "O acesso à Acessibilidade está desativado. A gravação continuará, mas os efeitos do cursor podem ser limitados. Ative-o nos Ajustes do Sistema para usar todos os efeitos do cursor.",
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Selecione uma região para copiar seus atributos",
 		"nothingToPaste": "Nenhum atributo copiado ainda",
 		"pasteAssetMissing": "O arquivo dessa faixa de áudio não está neste projeto",
+		"pasteEffectOverlap": "Já há outro efeito ali: um efeito por vez",
 		"kinds": {
 			"zoom": "Zoom",
 			"speed": "Velocidade",
@@ -140,7 +142,10 @@
 			"noScreensFound": "Nenhuma tela encontrada",
 			"noWindowsFound": "Nenhuma janela encontrada",
 			"cancel": "Cancelar"
-		}
+		},
+		"recordingsFolder": "Pasta de gravações",
+		"resetRecordingsFolder": "Redefinir para o padrão",
+		"recordingsFolderFailed": "Não foi possível mudar para essa pasta"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Abra um projeto primeiro",
@@ -156,6 +161,7 @@
 		"close": "Fechar",
 		"transcriptReady": "Transcrição pronta",
 		"regenerateAs": "Regenerar em",
+		"namesAndTerms": "Nomes e termos",
 		"auto": "Automático",
 		"regenerate": "Regenerar",
 		"regenerateTip": "Regenerar: transcrever de novo no idioma escolhido",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Falha na exportação.",
 		"writingFile": "Gravando arquivo…",
 		"renderingFrames": "Renderizando quadros",
+		"renderingGif": "Exportando o GIF",
 		"framesEta": "{{current}} / {{total}} quadros · ETA {{eta}}s",
 		"preparingEncoder": "Preparando codificador…",
 		"close": "Fechar",
@@ -209,7 +216,12 @@
 		"failedToWriteFile": "Falha ao gravar o arquivo",
 		"qualityUpscaleWarning": "Upscaling",
 		"exportedVideoOf": "de vídeo exportado em",
-		"nothingToExport": "Nada para exportar — a linha do tempo está vazia."
+		"nothingToExport": "Nada para exportar — a linha do tempo está vazia.",
+		"validationFailed": "Não foi possível validar o vídeo exportado. O arquivo de destino não foi substituído. Tente exportar novamente.",
+		"noReadableFrames": "Nenhum quadro de vídeo foi exportado. Verifique se os clipes contêm vídeos legíveis antes de exportar novamente.",
+		"cameraEnded": "Não é possível exportar o clipe {{clip}}: o vídeo da câmera termina antes do início do clipe. Grave a câmera novamente ou remova sua faixa antes de exportar.",
+		"cameraUnreadable": "Não é possível exportar o clipe {{clip}}: o vídeo da câmera não contém um quadro legível no início do clipe. Grave a câmera novamente ou remova sua faixa antes de exportar.",
+		"screenUnreadable": "Não é possível exportar o clipe {{clip}}: não foi possível ler o vídeo da tela no início do clipe. Verifique a gravação ou ajuste o clipe antes de exportar novamente."
 	},
 	"inspector": {
 		"resetFocusPoint": "Redefinir ponto de foco",
@@ -223,7 +235,19 @@
 		"cropDescription": "Reenquadre a gravação — escolha uma proporção e dê zoom na região que deseja manter.",
 		"openCrop": "Abrir corte…",
 		"deleteRegion": "Excluir região",
-		"freehandRendersAsBox": "Na exportação, uma forma livre é coberta pela sua caixa delimitadora — cobre demais, nunca de menos."
+		"freehandRendersAsBox": "Na exportação, uma forma livre é coberta pela sua caixa delimitadora — cobre demais, nunca de menos.",
+		"effectError": "Não compila neste computador",
+		"effectTarget": "Aplica-se a",
+		"effectTargetImage": "Imagem",
+		"effectTargetText": "Textos",
+		"effectTargetBoth": "Ambos",
+		"effectCost": "Custo",
+		"effectTierLight": "Leve",
+		"effectTierMedium": "Médio",
+		"effectTierHeavy": "Pesado",
+		"effectTierVeryHeavy": "Muito pesado",
+		"effectCode": "Código",
+		"copyEffectCode": "Copiar código"
 	},
 	"chat": {
 		"changeProvider": "Trocar provedor",
@@ -268,7 +292,7 @@
 			"subtitle": "O chat edita o seu vídeo conversando com um modelo de linguagem. Escolha o fornecedor em que confia e conecte uma chave de API para começar.",
 			"feature1": "Corta silêncios, aperta pausas, remove vícios de linguagem",
 			"feature2": "Adiciona legendas, aplica zoom na câmera, gera um título",
-			"feature3": "Reescreve uma seção, reformula ou divide um clipe sob pedido",
+			"feature3": "Reescreve uma seção, reformula ou reorganiza os clipes sob pedido",
 			"cta": "Configurar um fornecedor",
 			"disclaimer": "A transcrição do seu vídeo será enviada ao fornecedor que escolher. Nada é compartilhado até você conectar um."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Alternar ou criar sessões",
 			"empty": "Ainda não há conversas.",
 			"msgsCount": "{{count}} mensagens · {{date}}"
-		}
+		},
+		"stop": "Parar",
+		"stopping": "Parando…",
+		"stopped": "Você parou este turno. As edições já aplicadas foram mantidas.",
+		"stopFailed": "Não foi possível parar o turno do agente.",
+		"usageComplete": "{{tokens}} tokens",
+		"usagePartial": "{{tokens}} tokens conhecidos · incompleto",
+		"usageUnavailable": "Uso de tokens indisponível",
+		"usageCoverage": "{{counted}} de {{calls}} chamadas ao modelo contabilizadas",
+		"usageInput": "Entrada: {{tokens}}",
+		"usageOutput": "Saída: {{tokens}}",
+		"usageCachedInput": "Entrada em cache informada: {{tokens}}",
+		"usageCacheCreation": "Entrada de criação de cache informada: {{tokens}}",
+		"usageReasoning": "Saída de raciocínio informada: {{tokens}}",
+		"executionSteps": "Etapas de execução",
+		"stepStatus": {
+			"running": "Em execução",
+			"succeeded": "Concluído",
+			"failed": "Falhou",
+			"stopped": "Interrompido"
+		},
+		"stepReasoning": "Raciocínio"
 	},
 	"newProjectDialog": {
 		"title": "Novo projeto",
@@ -319,7 +364,15 @@
 		"openHint": "para abrir",
 		"browseFiles": "Procurar arquivos…",
 		"deleteProject": "Excluir projeto",
-		"confirmDelete": "Excluir este projeto? Suas gravações são mantidas."
+		"confirmDelete": "Excluir este projeto? Suas gravações são mantidas.",
+		"confirmDeleteProject": "Excluir este projeto?",
+		"alsoTrash": "Mover também as gravações para a Lixeira ({{size}})",
+		"alsoRecycle": "Mover também as gravações para a Lixeira ({{size}})",
+		"recordingsKeptFor": "As gravações usadas por {{projects}} são mantidas.",
+		"recordingsKeptUnreadable": "Não foi possível ler alguns projetos, então as gravações deste projeto são mantidas.",
+		"trashFailed": "Não foi possível mover as gravações para a Lixeira. Excluí-las permanentemente?",
+		"recycleFailed": "Não foi possível mover as gravações para a Lixeira. Excluí-las permanentemente?",
+		"deletePermanently": "Excluir permanentemente"
 	},
 	"editClipDialog": {
 		"title": "Editar clipe",
@@ -330,20 +383,14 @@
 		"duration": "Duração final",
 		"reset": "Redefinir",
 		"apply": "Aplicar",
+		"rotation": "Rotação",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Virar a imagem de cabeça para baixo, ex.: para uma câmera montada invertida",
 		"pickClipTitle": "Escolha um clipe para editar",
 		"clipLabel": "Clipe {{index}}",
 		"volume": "Volume",
 		"mute": "Silenciar"
-	},
-	"insertSourceDialog": {
-		"title": "Inserir fonte",
-		"subtitle": "Onde colocar \"{{assetLabel}}\" na linha do tempo?",
-		"addBefore": "Adicionar antes",
-		"addBeforeDesc": "Insere toda a fonte antes do clipe de destino.",
-		"addAfter": "Adicionar depois",
-		"addAfterDesc": "Insere toda a fonte depois do clipe de destino.",
-		"split": "Dividir aqui e inserir",
-		"splitDesc": "Divide o clipe de destino no ponto de soltura e insere a fonte no meio."
 	},
 	"cropDialog": {
 		"subtitle": "Arraste a região ou suas alças para ajustar a área de corte"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Esforço de raciocínio",
 		"apiKeyLabel": "Chave de API",
 		"apiKeyHintStored": "Armazenada no safeStorage. Deixe em branco para manter a entrada existente.",
-		"projectEditsLabel": "Edições do projeto",
+		"projectEditsLabel": "Edições do agente",
 		"projectEditsHint": "Quando desativado, o agente precisa perguntar antes de alterar a linha do tempo. As edições sempre podem ser desfeitas.",
 		"allowAgentEdits": "Permitir que o agente edite o projeto",
 		"disconnect": "Desconectar",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "Servidor MCP",
-		"description": "Permita que clientes MCP que você mesmo executa, como Claude Code ou Codex, usem as ferramentas de edição com IA no projeto aberto no editor. Eles entram com as próprias contas; o OpenScreen nunca as vê.",
+		"description": "Permita que clientes MCP que você mesmo executa, como Claude Code ou Codex, usem as ferramentas de edição com IA em qualquer um dos seus projetos, não só no aberto no editor. Eles entram com as próprias contas; o OpenScreen nunca as vê.",
 		"enableLabel": "Servidor",
 		"enable": "Ativar servidor MCP",
-		"editsLabel": "Edições do projeto",
-		"allowEdits": "Permitir que clientes MCP editem o projeto",
-		"editsHint": "Desligado por padrão: os clientes podem ler o projeto, e toda edição que tentarem é recusada. Quando ligado, cada edição é salva assim que aplicada e pode ser desfeita.",
+		"editsLabel": "Edições via MCP",
+		"allowEdits": "Permitir que clientes MCP editem seus projetos, gravem e exportem",
+		"editsHint": "Desativado por padrão: os clientes podem ler seus projetos, e toda edição, gravação ou exportação que tentarem é recusada. Quando ativado, cada edição é salva assim que chega; uma edição do projeto aberto no editor pode ser desfeita lá.",
 		"statusRunning": "Em execução",
 		"statusOff": "Desligado",
 		"statusError": "Parado",

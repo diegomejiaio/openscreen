@@ -7,6 +7,7 @@
  * `readCompositorFrame` and paints them into a `<canvas>`.
  */
 
+import type { ShaderEffectCheck } from "@/lib/ai-edition/shaderEffects";
 import { requireNativeBridgeData } from "./client";
 import type {
 	CompositorBackend,
@@ -57,6 +58,26 @@ export async function probeSegmentationSupport(): Promise<SegmentationSupport> {
 		return result.support;
 	} catch {
 		return "none";
+	}
+}
+
+/** An effect's code checked by this machine's compositor, as the agent tools check it: the
+ *  compiler's error, or the cost tier. `null` when nothing could check it (no bridge, no addon). */
+export async function checkShaderEffectCode(
+	code: string,
+	params: ReadonlyArray<{ name: string; type: string }>,
+	/** The effect carries an image, so its code may call `image()`. */
+	image: boolean,
+): Promise<ShaderEffectCheck | null> {
+	try {
+		const { check } = await requireNativeBridgeData<{ check: ShaderEffectCheck | null }>({
+			domain: "compositor",
+			action: "checkShaderEffect",
+			payload: { code, params: params.map(({ name, type }) => ({ name, type })), image },
+		});
+		return check;
+	} catch {
+		return null;
 	}
 }
 
@@ -196,11 +217,12 @@ export function exportMultiNative(
 	outPath?: string,
 	sceneJson?: string,
 	params?: CompositorExportParams,
+	exportId?: string,
 ): Promise<CompositorExportResult> {
 	return requireNativeBridgeData<CompositorExportResult>({
 		domain: "compositor",
 		action: "exportMulti",
-		payload: { clips, outPath, sceneJson, params },
+		payload: { clips, outPath, sceneJson, params, exportId },
 	});
 }
 
@@ -220,10 +242,12 @@ export function exportGifNative(
 	});
 }
 
-export function cancelGifExportNative(exportId: string): Promise<{ accepted: boolean }> {
+/** Cancels the MP4 or GIF export started with `exportId`. `accepted: false` means it finishes on
+ *  its own: it was already being published, or the addon cannot cancel it. */
+export function cancelExportNative(exportId: string): Promise<{ accepted: boolean }> {
 	return requireNativeBridgeData<{ accepted: boolean }>({
 		domain: "compositor",
-		action: "cancelGifExport",
+		action: "cancelExport",
 		payload: { exportId },
 	});
 }

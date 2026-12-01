@@ -1,3 +1,4 @@
+import type { ChatExecutionStep } from "../lib/ai-edition/chatExecution";
 import type { StylePreset, StylePresetAppearance } from "../lib/ai-edition/stylePresets";
 
 export const NATIVE_BRIDGE_CHANNEL = "native-bridge:invoke";
@@ -91,6 +92,8 @@ export interface ProjectFileResult {
 	success: boolean;
 	path?: string;
 	project?: unknown;
+	/** Set when the file is a stored project's own file: load that project, never save it back. */
+	storedProjectId?: string;
 	message?: string;
 	canceled?: boolean;
 	error?: string;
@@ -240,7 +243,7 @@ export interface CompositorExportGifParams {
 	width?: number;
 	height?: number;
 	fps?: number;
-	/** Compteur de loop GIF : `0` ou omis = infini, sinon `n` boucles finies. */
+	/** Nombre de lectures du GIF : `0` ou omis = en boucle, `1` = une fois, `n` = n fois. */
 	loopCount?: number;
 	/** Floyd-Steinberg error diffusion à la quantification. `true` par défaut. */
 	dither?: boolean;
@@ -280,6 +283,25 @@ export interface AiEditionAssetResult {
 export interface AiEditionDocumentResult {
 	success: boolean;
 	document?: unknown;
+	error?: string;
+}
+
+/** What happens to the recordings a project owns when it is deleted. */
+export type AiEditionRecordingsDisposal = "keep" | "trash" | "permanent";
+
+export interface AiEditionDeleteResult extends AiEditionDocumentResult {
+	/** The recordings could not go to the Trash; nothing was deleted, and a permanent delete may be offered. */
+	trashFailed?: boolean;
+}
+
+export interface AiEditionProjectRecordingsResult {
+	success: boolean;
+	count: number;
+	sizeBytes: number;
+	/** Titles of the other projects that keep some of this project's recordings in use. */
+	keptFor: string[];
+	/** Project files that did not parse. While there are some, every recording is kept. */
+	unreadable: number;
 	error?: string;
 }
 
@@ -344,7 +366,24 @@ export interface AiEditionMcpStatus {
  */
 export type AiEditionMcpHostRequest =
 	| { requestId: string; op: "snapshot" }
-	| { requestId: string; op: "apply"; document: unknown; expectedRevision: number };
+	| { requestId: string; op: "apply"; document: unknown; expectedRevision: number }
+	| {
+			requestId: string;
+			op: "transcribe";
+			projectId: string;
+			assetId: string;
+			/** Absent: keep a transcript the asset has. */
+			language?: string;
+	  };
+
+/**
+ * How the editor's own transcription of an asset ended, for the MCP `transcribe` tool.
+ * `unavailable`: the editor no longer holds that project, or the run was dropped.
+ */
+export type AiEditionMcpTranscription =
+	| { status: "transcribed"; language: string; words: number }
+	| { status: "failed"; failure: { kind: string; message: string } }
+	| { status: "unavailable" };
 
 export interface AiEditionMcpHostSnapshot {
 	document: unknown;
@@ -355,13 +394,15 @@ export type AiEditionMcpApplyResult = "applied" | "conflict" | "save-failed" | "
 
 export interface AiEditionMcpHostResponse {
 	requestId: string;
-	result: AiEditionMcpHostSnapshot | null | AiEditionMcpApplyResult;
+	result: AiEditionMcpHostSnapshot | null | AiEditionMcpApplyResult | AiEditionMcpTranscription;
 }
 
 /** Editor → main: `true` when an editor starts answering MCP requests, `false` when it stops. */
 export const AI_EDITION_MCP_HOST_CHANNEL = "ai-edition.mcp-host";
 export const AI_EDITION_MCP_REQUEST_CHANNEL = "ai-edition.mcp-request";
 export const AI_EDITION_MCP_RESPONSE_CHANNEL = "ai-edition.mcp-response";
+/** Editor → main: the id of the project the editor holds, or `null` when it holds none. */
+export const AI_EDITION_OPEN_PROJECT_CHANNEL = "ai-edition.open-project";
 
 /** One executed agent tool call, rendered as a compact "applied: …" line in
  * the chat panel (P1.7). */
@@ -370,7 +411,25 @@ export interface AiEditionToolCallSummary {
 	summary: string;
 }
 
+/** Usage reported by observable model calls in one agent turn, not HTTP billing. */
+export interface AgentTurnUsage {
+	inputTokens: number;
+	outputTokens: number;
+	totalTokens: number;
+	modelCallCount: number;
+	countedCallCount: number;
+	status: "complete" | "partial" | "unavailable";
+	cachedInputTokens?: number;
+	cacheCreationInputTokens?: number;
+	reasoningOutputTokens?: number;
+}
+
 export interface AiEditionChatMessage {
+	executionSteps?: ChatExecutionStep[];
+	stopped?: boolean;
+	/** Elapsed agent turn time, measured in the main process. Absent on older messages. */
+	durationMs?: number;
+	usage?: AgentTurnUsage;
 	id: string;
 	role: "user" | "assistant";
 	content: string;
@@ -385,6 +444,8 @@ export interface AiEditionChatMessage {
 }
 
 export interface AiEditionChatResult {
+	cancelled?: boolean;
+	userMessage?: AiEditionChatMessage;
 	success: boolean;
 	assistantMessage?: AiEditionChatMessage;
 	/** Updated document when the agent ran write tools during this turn. */
@@ -393,6 +454,9 @@ export interface AiEditionChatResult {
 	error?: string;
 	/** Document checkpoint id recorded for the user message that triggered this turn (axcut parity). */
 	userMessageCheckpointId?: string;
+	/** Id the session stored the user's message under, once it did. The panel shows the message
+	 *  before that under a local id, which a rewind cannot name. */
+	userMessageId?: string;
 }
 
 export interface AiEditionChatRewindResult {
@@ -627,6 +691,12 @@ export type NativeBridgeRequest =
 	| {
 			domain: "aiEdition";
 			action: "document.delete";
+			payload: { projectId: string; recordings?: AiEditionRecordingsDisposal };
+			requestId?: string;
+	  }
+	| {
+			domain: "aiEdition";
+			action: "document.recordings";
 			payload: { projectId: string };
 			requestId?: string;
 	  }
@@ -712,6 +782,7 @@ export type NativeBridgeRequest =
 			domain: "aiEdition";
 			action: "chat.run";
 			payload: {
+				runId: string;
 				projectId: string;
 				sessionId: string;
 				message: string;
@@ -719,6 +790,12 @@ export type NativeBridgeRequest =
 				 * When omitted the chat runs text-only (no tools). */
 				document?: unknown;
 			};
+			requestId?: string;
+	  }
+	| {
+			domain: "aiEdition";
+			action: "chat.cancel";
+			payload: { projectId: string; sessionId: string; runId: string };
 			requestId?: string;
 	  }
 	| {
@@ -829,6 +906,14 @@ export type NativeBridgeRequest =
 	  }
 	| {
 			domain: "compositor";
+			action: "checkShaderEffect";
+			/** An effect's code and declared parameters, as the agent tools check them, and whether
+			 *  it carries an image (absent: it does not). */
+			payload: { code: string; params: Array<{ name: string; type: string }>; image?: boolean };
+			requestId?: string;
+	  }
+	| {
+			domain: "compositor";
 			action: "segmentFrame";
 			/** One camera frame, 256x144 RGBA8 — the segmentation model's input size. */
 			payload: { rgba: Uint8Array };
@@ -882,6 +967,7 @@ export type NativeBridgeRequest =
 			domain: "compositor";
 			action: "exportMulti";
 			payload: {
+				exportId?: string;
 				clips: CompositorClipInput[];
 				outPath?: string;
 				sceneJson?: string;
@@ -934,7 +1020,8 @@ export type NativeBridgeRequest =
 	  }
 	| {
 			domain: "compositor";
-			action: "cancelGifExport";
+			/** Either format: the export ID names the job, MP4 or GIF. */
+			action: "cancelExport";
 			payload: { exportId: string };
 			requestId?: string;
 	  }
@@ -993,12 +1080,16 @@ export type NativeBridgeEventName =
 // return. Empty `assistant` slot + `kind: "error"` means the upstream
 // provider failed and the toast was a side-channel; the renderer shows it
 // inline so the chat doesn't appear to "echo back my question".
-export type AiEditionChatEvent =
+export type AiEditionChatEvent = { projectId: string; runId: string } & (
+	| { kind: "executionStep"; sessionId: string; step: ChatExecutionStep }
 	| { kind: "text"; sessionId: string; delta: string }
 	| { kind: "thinking"; sessionId: string; delta: string }
+	| { kind: "usage"; sessionId: string; usage: AgentTurnUsage }
 	| { kind: "toolStart"; sessionId: string; name: string; args: unknown }
 	| { kind: "toolEnd"; sessionId: string; name: string; ok: boolean; summary?: string }
-	| { kind: "error"; sessionId: string; message: string };
+	| { kind: "error"; sessionId: string; message: string }
+	| { kind: "document"; sessionId: string; document: unknown }
+);
 
 export interface NativeBridgeEvent<TPayload = unknown> {
 	name: NativeBridgeEventName;

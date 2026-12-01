@@ -1,7 +1,7 @@
 // Export dialog for the new editor. Wires together:
 // 1. pickExportSavePath (native save dialog)
 // 2. the native D3D exporter (exportMultiNative / exportGifNative)
-// 3. per-job GIF cancellation, with native cleanup before returning to options
+// 3. per-job cancellation (MP4 and GIF), with native cleanup before returning to options
 //
 // Format/quality/GIF options live in the dialog's local state. The
 // dialog uses the new shell's modal style.
@@ -10,6 +10,7 @@ import { Download, FileVideo, FolderOpen, Loader2, Star } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useScopedT } from "@/contexts/I18nContext";
+import { prepareClickSound } from "@/lib/ai-edition/clickSound";
 import {
 	collectEffectiveClipDims,
 	type Dims,
@@ -30,11 +31,15 @@ import {
 	GIF_SIZE_PRESETS,
 	type GifFrameRate,
 	type GifSizePreset,
+	MP4_FRAME_RATES,
+	type Mp4FrameRate,
 } from "@/lib/exporter";
+import { exportIsSilent, removeAudioStream } from "@/lib/exporter/audioExport";
+import { gifPresetDims, gifSizeChoices } from "@/lib/exporter/gifSize";
 import { calculateMp4ExportSettings, wouldUpscale } from "@/lib/exporter/mp4ExportSettings";
 import { outputFrameCount } from "@/lib/exporter/outputFrameCount";
 import {
-	cancelGifExportNative,
+	cancelExportNative,
 	exportGifNative,
 	exportMultiNative,
 	useIsCpuCompositor,
@@ -42,6 +47,7 @@ import {
 import { NativeBridgeRequestError } from "@/native/client";
 import type { CompositorClipInput } from "@/native/contracts";
 import { buildSceneDescription, resolveVisibleClips } from "@/native/sceneDescription";
+import { exportErrorMessage } from "./exportError";
 import { ModalShell } from "./Modals";
 import styles from "./NewEditorShell.module.css";
 import { Toggle } from "./RightPanes";
@@ -49,7 +55,7 @@ import { Toggle } from "./RightPanes";
 type Phase = "idle" | "configuring" | "rendering" | "writing" | "done" | "error";
 
 interface ActiveExport {
-	id?: string;
+	id: string;
 	cancelRequested: boolean;
 	unsubscribe?: () => void;
 }
@@ -57,8 +63,8 @@ interface ActiveExport {
 function disposeExport(exportJob: ActiveExport | null) {
 	exportJob?.unsubscribe?.();
 	if (exportJob?.id) {
-		void cancelGifExportNative(exportJob.id).catch((error) => {
-			console.warn("[export] failed to cancel detached GIF export", error);
+		void cancelExportNative(exportJob.id).catch((error) => {
+			console.warn("[export] failed to cancel detached export", error);
 		});
 	}
 }
@@ -112,6 +118,7 @@ function revealExportedFile(filePath: string): void {
  *  no camera — the no-webcam layout is a later step) and its source trim. */
 function buildNativeClipList(document: AxcutDocument): CompositorClipInput[] {
 	const assetById = new Map(document.assets.map((a) => [a.id, a]));
+	const hasAudio = !getEditorSettings(document).recordingMuted;
 	return resolveVisibleClips(document).flatMap((clip) => {
 		const asset = assetById.get(clip.assetId);
 		if (!asset?.originalPath) {
@@ -133,6 +140,7 @@ function buildNativeClipList(document: AxcutDocument): CompositorClipInput[] {
 				sourceEndSec,
 				webcamOffsetSec: camera.offsetSec,
 				...clipAudioExportFields(clip),
+				hasAudio: hasAudio && !clip.audioMuted,
 			},
 		];
 	});
@@ -161,7 +169,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 	const cpuCompositor = useIsCpuCompositor();
 	const [format, setFormat] = useState<ExportFormat>("mp4");
 	const [quality, setQuality] = useState<ExportQuality>("good");
-	const [fps, setFps] = useState<24 | 30 | 60>(60);
+	const [fps, setFps] = useState<Mp4FrameRate>(60);
 	const [gifFrameRate, setGifFrameRate] = useState<GifFrameRate>(15);
 	const [gifSize, setGifSize] = useState<GifSizePreset>("medium");
 	const [gifLoop, setGifLoop] = useState(true);
@@ -264,16 +272,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 	// to its own defaults when undefined.
 	const gifOutputDims = (preset: GifSizePreset): { width?: number; height?: number } => {
 		const source = tierOutputDims("source");
-		if (!source) return {};
-		const maxHeight = GIF_SIZE_PRESETS[preset].maxHeight;
-		if (source.height <= maxHeight) {
-			return { width: source.width, height: source.height };
-		}
-		const scale = maxHeight / source.height;
-		// Even dimensions: the compositor rasterises to this size and the readback
-		// assumes a tightly-packed RGBA buffer.
-		const even = (n: number) => Math.max(2, Math.round(n * scale) & ~1);
-		return { width: even(source.width), height: even(source.height) };
+		return source ? gifPresetDims(preset, source) : {};
 	};
 
 	useEffect(() => {
@@ -308,8 +307,14 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 		job.cancelRequested = true;
 		setCancelPending(true);
 		try {
-			await cancelGifExportNative(job.id);
-			// Native settlement decides the winner and confirms file cleanup.
+			const { accepted } = await cancelExportNative(job.id);
+			// Native settlement decides the winner and confirms file cleanup. A refusal means the
+			// export finishes on its own (already publishing, or an addon too old to cancel an
+			// MP4), so the dialog goes back to showing its progress.
+			if (!accepted && activeExport.current === job) {
+				job.cancelRequested = false;
+				setCancelPending(false);
+			}
 		} catch (err) {
 			if (activeExport.current !== job) return;
 			job.cancelRequested = false;
@@ -367,11 +372,15 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 		// invites. Background/layout/webcam/cursor/effects come from the same scene
 		// as the live preview, so an export can no longer disagree with what the
 		// user previewed.
+		//
+		// The click sound's hits are read out of the take's sidecar into a cache the scene build
+		// reads synchronously, so the read happens here — before anything is composed. Clicks
+		// that will not load must not cost the user their export.
+		await prepareClickSound(document).catch(() => undefined);
+		// A close during that read has already run the cleanup, which had no job to cancel yet.
+		if (generation !== pickerGeneration.current) return;
 		{
-			const job: ActiveExport = {
-				id: format === "gif" ? crypto.randomUUID() : undefined,
-				cancelRequested: false,
-			};
+			const job: ActiveExport = { id: crypto.randomUUID(), cancelRequested: false };
 			activeExport.current = job;
 			setPhase("rendering");
 			// Render the real timeline when there are clips; else fall back to the fixture.
@@ -429,17 +438,27 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 								},
 								job.id,
 							)
-						: await exportMultiNative(exportClips, pickedPath, sceneJson, {
-								width: outDims?.width,
-								height: outDims?.height,
-								fps,
-								// H.264 only. The native pipeline still encodes H.265, but nothing
-								// offers it: it is software-only on Linux, slower than software on the
-								// measured Macs, and the files half the players cannot open.
-								codec: "h264",
-								bitrate: outDims?.bitrate,
-							});
+						: await exportMultiNative(
+								exportClips,
+								pickedPath,
+								sceneJson,
+								{
+									width: outDims?.width,
+									height: outDims?.height,
+									fps,
+									// H.264 only. The native pipeline still encodes H.265, but nothing
+									// offers it: it is software-only on Linux, slower than software on the
+									// measured Macs, and the files half the players cannot open.
+									codec: "h264",
+									bitrate: outDims?.bitrate,
+								},
+								job.id,
+							);
 				if (activeExport.current !== job) return;
+				if (format !== "gif" && exportIsSilent(document, sceneDesc)) {
+					await removeAudioStream(pickedPath);
+					if (activeExport.current !== job) return;
+				}
 				setSavedPath(pickedPath);
 				setPhase("done");
 				// Reported after the export succeeded, so a cancelled or failed run never counts.
@@ -472,10 +491,11 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					setError(null);
 					return;
 				}
-				setError(err instanceof Error ? err.message : String(err));
+				const message = exportErrorMessage(err instanceof Error ? err.message : String(err), t);
+				setError(message);
 				setPhase("error");
 				toast.error(t("exportDialog.exportFailed"), {
-					description: err instanceof Error ? err.message : String(err),
+					description: message,
 				});
 			} finally {
 				unsubscribeProgress?.();
@@ -490,7 +510,24 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 
 	const isBusy = phase === "rendering" || phase === "writing" || phase === "configuring";
 	const pct = progress?.percentage ?? 0;
-	const gifSizeLabel = GIF_SIZE_PRESETS[gifSize].label;
+	// Only the presets that write different files, each showing the size it writes; the one
+	// picked is whichever writes the same file as `gifSize`. Unknown source: every preset, unsized.
+	const gifSource = tierOutputDims("source");
+	const gifChoices = gifSource
+		? gifSizeChoices(gifSource)
+		: (Object.keys(GIF_SIZE_PRESETS) as GifSizePreset[]).map((preset) => ({
+				preset,
+				dims: null,
+			}));
+	const gifPicked = gifSource
+		? gifChoices.find(({ dims }) => {
+				const picked = gifPresetDims(gifSize, gifSource);
+				return dims?.width === picked.width && dims.height === picked.height;
+			})
+		: gifChoices.find((c) => c.preset === gifSize);
+	const gifSizeLabel = gifPicked
+		? `${GIF_SIZE_PRESETS[gifPicked.preset].label}${gifPicked.dims ? ` (${gifPicked.dims.width} × ${gifPicked.dims.height})` : ""}`
+		: GIF_SIZE_PRESETS[gifSize].label;
 
 	return (
 		<ModalShell
@@ -577,7 +614,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						<div style={{ marginTop: 12 }}>
 							<div className={styles.groupLabel}>{t("exportDialog.frameRate")}</div>
 							<div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-								{([24, 30, 60] as const).map((r) => (
+								{MP4_FRAME_RATES.map((r) => (
 									<button
 										type="button"
 										key={r}
@@ -612,17 +649,31 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						<div>
 							<div className={styles.groupLabel}>{t("exportDialog.size")}</div>
 							<div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 6 }}>
-								{(Object.keys(GIF_SIZE_PRESETS) as GifSizePreset[]).map((s) => (
-									<button
-										type="button"
-										key={s}
-										disabled={isBusy}
-										onClick={() => setGifSize(s)}
-										style={segStyle(gifSize === s)}
-									>
-										{GIF_SIZE_PRESETS[s].label}
-									</button>
-								))}
+								{gifChoices.map((choice) => {
+									const active = choice === gifPicked;
+									return (
+										<button
+											type="button"
+											key={choice.preset}
+											disabled={isBusy}
+											onClick={() => setGifSize(choice.preset)}
+											style={{
+												...segStyle(active),
+												display: "flex",
+												flexDirection: "column",
+												alignItems: "flex-start",
+												gap: 4,
+											}}
+										>
+											<span>{GIF_SIZE_PRESETS[choice.preset].label}</span>
+											{choice.dims ? (
+												<span style={{ font: "500 12px var(--font-body)", color: "var(--muted)" }}>
+													{choice.dims.width} × {choice.dims.height}
+												</span>
+											) : null}
+										</button>
+									);
+								})}
 							</div>
 						</div>
 						<div className={styles.paneRow} style={{ margin: 0 }}>
@@ -648,6 +699,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 				)}
 
 				<ProgressBlock
+					format={format}
 					phase={phase}
 					progress={progress}
 					error={error}
@@ -699,7 +751,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						type="button"
 						className={`${styles.btn} ${styles.btnSecondary}`}
 						onClick={handleCancel}
-						disabled={isBusy && !(format === "gif" && phase === "rendering" && !cancelPending)}
+						disabled={isBusy && !(phase === "rendering" && !cancelPending)}
 						aria-busy={cancelPending}
 					>
 						{cancelPending && <Loader2 size={14} className="animate-spin" />}
@@ -774,6 +826,7 @@ function FormatToggle({
 }
 
 function ProgressBlock({
+	format,
 	phase,
 	progress,
 	error,
@@ -782,6 +835,7 @@ function ProgressBlock({
 	starPrompt,
 	onAnswerStarPrompt,
 }: {
+	format: ExportFormat;
 	phase: Phase;
 	progress: ExportProgress | null;
 	error: string | null;
@@ -916,7 +970,11 @@ function ProgressBlock({
 				}}
 			>
 				<span style={{ font: "500 13px var(--font-body)", color: "var(--fg-2)" }}>
-					{phase === "writing" ? t("exportDialog.writingFile") : t("exportDialog.renderingFrames")}
+					{phase === "writing"
+						? t("exportDialog.writingFile")
+						: format === "gif"
+							? t("exportDialog.renderingGif")
+							: t("exportDialog.renderingFrames")}
 				</span>
 				<span
 					style={{

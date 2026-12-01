@@ -19,10 +19,45 @@
 // rules can be tested without an Electron runtime.
 
 import {
+	HUD_EDGE_SLACK,
+	HUD_MODAL_MAX_HEIGHT,
+	HUD_MODAL_MIN_HEIGHT,
+	HUD_POPOVER_GAP,
+	HUD_TOOLTIP_STACK_HEIGHT,
+} from "../src/components/launch/hudGeometry";
+import {
 	clampRectToWorkArea,
 	type DisplayWorkArea,
 	type EditorWindowRect,
 } from "./editorWindowState";
+
+/** The Notes window's opening height, and the least it can be resized to. */
+export const NOTES_WINDOW_HEIGHT = 540;
+export const NOTES_WINDOW_MIN_HEIGHT = 400;
+
+/**
+ * Where the bar's top sits in the Wayland HUD window, from the window's top edge: the window
+ * keeps the tallest panel's room above the bar (`computeHudLinuxStack`), so this is that room
+ * plus the edge slack. Measured 503px on a 1080p GNOME desktop.
+ */
+export const WAYLAND_HUD_BAR_TOP = HUD_EDGE_SLACK + HUD_POPOVER_GAP + HUD_MODAL_MAX_HEIGHT;
+
+/** Below this Notes is too short to read from: a screen with less room above the bar gets the bar covered. */
+export const NOTES_WINDOW_FLOOR_HEIGHT = HUD_MODAL_MIN_HEIGHT;
+
+/**
+ * The height Notes settles at. On Wayland, Notes opens at the work area's top edge, which the
+ * HUD's window cannot rise above (notesPlacement.ts), so the HUD's visible stack is at least
+ * `stackTop` below Notes' top: the stack's top in the HUD window, as the renderer last reported
+ * it. The room above the bar shrinks on a short screen or with the tall vertical bar, so the
+ * reported top is used when there is one, and the full reserve's otherwise. Notes stops short of
+ * the room the bar's tooltips take above it, so it covers neither; the user can make it taller.
+ */
+export function notesWindowHeight(wayland: boolean, stackTop: number | null = null): number {
+	if (!wayland) return NOTES_WINDOW_HEIGHT;
+	const clearOfBar = (stackTop ?? WAYLAND_HUD_BAR_TOP) - HUD_TOOLTIP_STACK_HEIGHT;
+	return Math.floor(Math.max(NOTES_WINDOW_FLOOR_HEIGHT, Math.min(NOTES_WINDOW_HEIGHT, clearOfBar)));
+}
 
 /** The HUD's own floor, matching `minWidth`/`minHeight` at construction. */
 export const HUD_WINDOW_MIN = { width: 120, height: 80 };
@@ -90,6 +125,20 @@ export function clampHudBoundsToWorkArea(
 }
 
 /**
+ * Screen point of the bar's bottom-centre. The stack is centred on the bar and ends on
+ * its bottom edge, so any stack rect gives the same point, a popover open above it or
+ * not. Without a rect, the window's bottom-centre.
+ */
+export function hudBarAnchor(
+	bounds: EditorWindowRect,
+	content: HudContentRect | null,
+): { x: number; y: number } {
+	return content
+		? { x: bounds.x + content.x + content.width / 2, y: bounds.y + content.y + content.height }
+		: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height };
+}
+
+/**
  * Where a resize re-anchors the window: the bar's bottom-centre stays under
  * where it was, so switching between the horizontal bar and the tall vertical
  * tray resizes the window around the bar instead of moving the bar. The new
@@ -98,11 +147,18 @@ export function clampHudBoundsToWorkArea(
  * (LaunchWindow.module.css), so the post-resize rect is computed, not guessed.
  * The result keeps the new bar fully inside the work area, so a layout flip
  * cannot strand the HUD off screen.
+ *
+ * `anchor`, when given, is where the bar belongs rather than where it is: the
+ * point the user left it at. A popover opening near the top of the screen pushes
+ * the window down so the popover fits, and placing from the anchor instead of the
+ * pushed window brings the bar back once it closes (#1136).
  */
 export function hudResizeBounds(input: {
 	bounds: EditorWindowRect;
 	/** Bar rect in the window as it currently is; null before the first report. */
 	previousContent: HudContentRect | null;
+	/** The bar's home bottom-centre; null to keep it where it is now. */
+	anchor?: { x: number; y: number } | null;
 	width: number;
 	height: number;
 	/** Bar rect in the requested size; null for a malformed message. */
@@ -114,12 +170,8 @@ export function hudResizeBounds(input: {
 	const width = Math.max(1, Math.round(input.width));
 	const height = Math.max(1, Math.round(input.height));
 
-	const anchorCenterX = input.previousContent
-		? input.bounds.x + input.previousContent.x + input.previousContent.width / 2
-		: input.bounds.x + input.bounds.width / 2;
-	const anchorBottomY = input.previousContent
-		? input.bounds.y + input.previousContent.y + input.previousContent.height
-		: input.bounds.y + input.bounds.height;
+	const { x: anchorCenterX, y: anchorBottomY } =
+		input.anchor ?? hudBarAnchor(input.bounds, input.previousContent);
 
 	const x = input.nextContent
 		? anchorCenterX - (input.nextContent.x + input.nextContent.width / 2)

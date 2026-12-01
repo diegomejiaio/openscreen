@@ -38,13 +38,13 @@ Dans l'onglet **Transcription** de l'inspecteur, cliquez sur **Sous-titres** :
 | **Afficher les sous-titres** | Activation générale, pour l'aperçu comme pour l'export. |
 | **Langue** | *Original (transcription)*, ou toute couche de traduction que vous avez générée. |
 | **Texte** | Police, taille, gras, couleur du texte. |
-| **Fond** | Activation, couleur et opacité du bandeau derrière le texte. |
+| **Fond** | Bandeau derrière le texte : **Aucune**, **Sombre** ou **Claire**, et son opacité. |
 | **Position** | **Bas** ou **Haut**, avec la distance depuis ce bord (0–50 % du cadre) ; **Gauche**, **Centre** ou **Droite**, avec la distance depuis ce côté (0–25 %, aucune pour Centre). |
 | **Longueur des lignes** | Nombre minimum et maximum de mots par ligne (1–12). Le texte est réparti en lignes dans cette plage. |
 
 Tout ce qui se trouve dans **Position** se mesure par rapport au **cadre exporté**, et non à la vidéo qu'il contient. Les sous-titres restent là où vous les avez placés quand vous changez la marge, et ils peuvent se trouver dans la zone de marge : réglez la distance verticale sur 0 et le texte vient se coller au bord haut ou bas du cadre. Les sous-titres longs s'étendent à l'opposé du bord auquel ils sont ancrés : un sous-titre en bas s'étend vers le haut, un sous-titre en haut s'étend vers le bas.
 
-La taille s'exprime en pixels pour un cadre de 1080 pixels de haut et suit la sortie réelle : les sous-titres ont donc le même aspect en 720p, en 1080p ou en source. L'aperçu et l'export partagent le même code de mise en page : ce que vous voyez est ce qui est incrusté. L'incrustation est d'ailleurs la seule forme qu'ils prennent : OpenScreen n'écrit aucun fichier `.srt` ou `.vtt` à côté de la vidéo, donc la personne qui la regarde ne peut pas les désactiver. Le [comparatif des sous-titres locaux](/features/captions/) cite des enregistreurs qui écrivent bien un fichier de sous-titres.
+La taille s'exprime en pixels pour un cadre de 1080 pixels de haut et suit la sortie réelle : les sous-titres ont donc le même aspect en 720p, en 1080p ou en source. L'aperçu et l'export partagent le même code de mise en page : ce que vous voyez est ce qui est incrusté. L'incrustation est d'ailleurs la seule forme qu'ils prennent dans l'éditeur et la CLI : ni l'un ni l'autre n'écrit de fichier `.srt` ou `.vtt` à côté de la vidéo, donc la personne qui la regarde ne peut pas les désactiver. Un agent peut en écrire un avec l'outil `exportCaptions`, calé sur la vidéo exportée ([Montage par IA](./ai-editing.md#letting-an-agent-make-the-whole-video)). Le [comparatif des sous-titres locaux](/features/captions/) cite des enregistreurs qui écrivent bien un fichier de sous-titres.
 
 ### Traduction {#translation}
 

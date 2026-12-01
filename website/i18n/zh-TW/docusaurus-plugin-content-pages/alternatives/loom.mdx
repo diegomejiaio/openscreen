@@ -22,7 +22,7 @@ OpenScreen 是支援 Linux、Windows 與 macOS、以 MIT 授權釋出的免費 L
 | 價格 | 免費，包含商業使用 | Starter 免費。Business 每位使用者每月 18 美元，或按年計費每月 15 美元。Business + AI 每月 24 美元，或按年計費每月 20 美元。Enterprise 需洽業務（截至 2026 年 9 月） |
 | 免費方案限制 | 無。錄影長度與影片數量皆無上限 | Starter：每人 25 支影片，每支錄影上限 5 分鐘，最高 720p，無法下載影片（截至 2026 年 9 月） |
 | 原始碼 | 開源，MIT 授權 | 閉源 |
-| 桌面平台 | Windows 10（1903 或更新版本）與 11，x64。macOS 13 或更新版本，Apple Silicon 與 Intel。Linux，x64 | Windows 10 或更新版本，以及 macOS 12.3 或更新版本。沒有 Linux 或 ChromeOS 應用程式（截至 2026 年 9 月） |
+| 桌面平台 | Windows 10（1903 或更新版本）與 11，x64 與 ARM64。macOS 13 或更新版本，Apple Silicon 與 Intel。Linux，x64 | Windows 10 或更新版本，以及 macOS 12.3 或更新版本。沒有 Linux 或 ChromeOS 應用程式（截至 2026 年 9 月） |
 | 其他錄製方式 | 桌面應用程式，另有命令列介面 | Chrome 擴充功能，以及 iOS 與 Android 應用程式（截至 2026 年 9 月） |
 | 影片儲存位置 | 你磁碟上的檔案 | Loom 的雲端。付費方案可下載為 MP4（截至 2026 年 9 月） |
 | 上傳速度 | 不是問題。擷取與匯出都在你的電腦上執行 | 其疑難排解指南要求至少 5 Mbps 上傳速度才能成功錄製 |
@@ -54,14 +54,14 @@ OpenScreen 是支援 Linux、Windows 與 macOS、以 MIT 授權釋出的免費 L
 ### 預設留在本機 {#local-by-default}
 
 - **從一開始檔案就屬於你。** 錄影會存到你的磁碟，匯出時會產生 H.264 編碼、720p、1080p 或原始尺寸、最高 60 fps 的 MP4 或 GIF，且不含浮水印。Loom 則把影片留在其雲端。下載的 MP4 會保留你的修剪結果，但不包含隱藏式字幕、章節、行動呼籲，以及贅字與靜音移除。詳見[匯出](/docs/export/)。
-- **上傳速度無關緊要。** Loom 的疑難排解指南要求至少 5 Mbps 的上傳速度才能成功錄製。OpenScreen 沒有帳號、沒有自己的伺服器，也不會做任何分析追蹤。[常見問題](/docs/faq/#does-openscreen-work-offline)列出了它仍會連線的少數幾種情況。
+- **上傳速度無關緊要。** Loom 的疑難排解指南要求至少 5 Mbps 的上傳速度才能成功錄製。OpenScreen 沒有帳號，也沒有自己的伺服器。它唯一的回報是每天一次的活躍安裝匿名計數，而且你可以關閉。[常見問題](/docs/faq/#does-openscreen-work-offline)列出了它仍會連線的少數幾種情況。
 - **在你自己的電腦上轉錄。** Whisper 在本機執行，使用一個約 264 MB、下載一次的模型，之後即可離線運作。它會自動偵測語言，你也可以從 100 種語言中選擇。字幕會燒錄進影片。詳見[字幕](/features/captions/)。
 - **只有在你連接時才會使用 AI。** 聊天剪輯是可選功能，需使用你自己的金鑰，支援 Claude、OpenAI、Gemini、Mistral、OpenRouter、MiniMax，或任何相容 OpenAI 介面的服務。在你連接提供者之前，這項功能是關閉的，而每項變更都會成為一般可復原的編輯。Loom 的 AI 功能會把逐字稿以文字形式傳給 OpenAI，Google Gemini 則會收到影片與音訊，用來為 AI 代理建立行動計畫。詳見 [AI 剪輯](/docs/ai-editing/)。
 
 ### 示範影片的潤飾 {#demo-polish}
 
 - **自動縮放。** **自動加強 → 自動縮放**會在錄下的點擊處放置縮放，不需要連線，也不需要模型。游標會以資料形式錄下，所以你可以在錄完後調整大小、使其平滑，並加上點擊彈跳效果。Loom 的剪輯指南沒有記載自動縮放功能。詳見[自動縮放](/features/auto-zoom/)。
-- **編輯工具不會被鎖在方案之後。** Loom 依方案區分剪輯功能。在 OpenScreen 中，一次安裝就擁有含每個片段裁切設定的多片段時間軸、0.1× 到 100× 的變速、六種動畫效果的文字、八個方向的箭頭、圖片、模糊區域、旁白與音樂軌道，以及含內邊距與陰影的背景，並可輸出 16:9、9:16、1:1 等多種長寬比。詳見[剪輯與時間軸](/docs/editing-timeline/)。
+- **編輯工具不會被鎖在方案之後。** Loom 依方案區分剪輯功能。在 OpenScreen 中，一次安裝就擁有含每個片段裁切設定的多片段時間軸、0.25× 到 16× 的變速、六種動畫效果的文字、八個方向的箭頭、圖片、模糊區域、旁白與音樂軌道，以及含內邊距與陰影的背景，並可輸出 16:9、9:16、1:1 等多種長寬比。詳見[剪輯與時間軸](/docs/editing-timeline/)。
 - **命令列介面。** 指令碼與程式碼代理都能透過[命令列](/docs/cli/)操作 OpenScreen。
 
 ## Loom 更適合的情況 {#when-loom-is-the-better-choice}
@@ -76,7 +76,7 @@ OpenScreen 是支援 Linux、Windows 與 macOS、以 MIT 授權釋出的免費 L
 ## 開始使用 {#getting-started}
 
 1. 從[下載頁面](/download/)下載 OpenScreen。在 Linux 上，選擇 AppImage、`.deb`、`.rpm` 或 `.pacman`，或使用 Nix flake。
-2. 依照[安裝](/docs/installation/)步驟進行。在 macOS 上，請在首次啟動時開啟的視窗中授予權限。在 Linux 上，錄影需要 PipeWire 與 `xdg-desktop-portal`，而 [Wayland 上的滑鼠點擊](/docs/installation/#mouse-clicks-on-wayland)需要你的使用者屬於 `input` 群組。
+2. 依照[安裝](/docs/installation/)步驟進行。在 macOS 上，請在首次啟動時開啟的視窗中授予權限。在 Linux 上，錄影需要 PipeWire 與 `xdg-desktop-portal`，而 [Wayland 上的滑鼠點擊](/docs/installation/#mouse-clicks-on-wayland)需要你的使用者透過 udev 規則（建議）或 `input` 群組取得滑鼠的讀取權限。
 3. 依照[快速入門](/docs/quick-start/)錄下第一段影片，匯出為 MP4，再把檔案分享到你的團隊已經在使用的地方。
 
 也想比較其他工具嗎？請見[取代 Screen Studio](/alternatives/screen-studio/)、[OpenScreen 與 Cap 比較](/compare/openscreen-vs-cap/)、[OpenScreen 與 OBS Studio 比較](/compare/openscreen-vs-obs/)與[取代 Camtasia](/alternatives/camtasia/)，或回到 [OpenScreen 首頁](/)。
@@ -95,6 +95,6 @@ Loom 的資訊，於 2026 年 9 月確認：
 - 公開儲存庫，皆非應用程式本體：[github.com/loomhq](https://github.com/loomhq)
 - Atlassian 收購案：[atlassian.com/blog/announcements/atlassian-acquires-loom](https://www.atlassian.com/blog/announcements/atlassian-acquires-loom)（日期為 2023 年 10 月 12 日）
 
-OpenScreen 的資訊描述的是 1.11.0 版，並連結至上方的說明文件。
+OpenScreen 的資訊描述的是 2.1.0 版，並連結至上方的說明文件。
 
 Loom 為其所有者的商標。OpenScreen 是獨立專案，與 Loom 或 Atlassian 無關，亦未獲其認可或贊助。

@@ -32,16 +32,19 @@ OpenScreen is a free, MIT-licensed screen recorder and video editor for Windows,
 
 **Recording, transcription and rendering run on your machine.** OpenScreen has no upload feature, so your recordings stay on your disk. The app still makes a few network connections, so "fully offline" would be wrong:
 
-- **Google Fonts, at every launch.** The app loads the fonts for its text annotations from Google's servers, fonts.googleapis.com included.
-- **huggingface.co, once.** The first transcription downloads the Whisper model, about 264 MB, and checks it against a SHA-256 hash. After that, transcription needs no connection.
-- **github.com and api.github.com.** Builds that update themselves check for a new release every 24 hours, and when you ask. By default they only tell you one is available.
+- **huggingface.co, once.** The first transcription downloads the Whisper model, about 264 MB, and a voice-detection model under 1 MB, each checked against a SHA-256 hash. After that, transcription needs no connection.
+- **github.com, once per language.** On a machine with a GPU, the first English or French transcription also downloads the model that re-times each word: about 110 MB for English, 350 MB for French.
+- **github.com and api.github.com.** Builds that update themselves check for a new release a minute after launch, then every six hours, and when you ask. They download it in the background and show an update button; nothing is installed until you click it.
+- **fonts.googleapis.com, only for a font added in 1.x.** A custom annotation font added in an earlier version is still fetched at launch, though 2.x no longer draws it.
+- **PostHog, once a day.** An anonymous count of active installs, sent to PostHog's EU servers. It holds the app version, the operating system, the processor architecture, how the app was installed, whether it was used directly or through its MCP server by an AI agent, whether it is the first count of the week and of the month, the week the app was installed, and how many times an AI agent called each tool of the MCP server since the previous count: the tool's name and a number, never what was passed to it. That is all: no installation identifier (each count gets a new random ID), no IP address kept, nothing about your recordings. Untick **Send Anonymous Usage Count** in the tray menu to turn it off, or set `DO_NOT_TRACK=1`.
 - **Your AI provider, only if you connect one.** Chat editing sends your messages and the project data it reads, such as the timeline and transcript. Caption translation sends the caption text. Both stay off until you connect a provider. See [AI editing](./ai-editing.md).
 
 ## Does OpenScreen collect analytics or crash reports?
 
-**No.** The app's code contains no analytics or crash-reporting SDK.
+**One anonymous daily count, nothing else.** The app contains no analytics or crash-reporting SDK, and nothing records what you do in it. The count's only measure of use is how many times an AI agent called each tool of the MCP server.
 
-- There is no OpenScreen server for the app to report to.
+- Once a day, the app reports that one installation was active. [Does OpenScreen work offline?](#does-openscreen-work-offline) lists exactly what that count holds and how to turn it off.
+- The count carries no installation identifier: each one gets a new random ID, and nothing else in it is specific to your computer. The install week it carries, such as `2026-W44`, is the week of installation, the same for everyone who installed that week, not an identifier.
 - AI provider keys are stored encrypted with Electron's `safeStorage`. If encryption is unavailable, the key is not saved.
 
 ## Is OpenScreen safe to install?
@@ -59,7 +62,7 @@ OpenScreen is a free, MIT-licensed screen recorder and video editor for Windows,
 | System | Minimum | Packages |
 |---|---|---|
 | macOS | 13 Ventura | `.dmg` for Apple Silicon and for Intel |
-| Windows | 10 version 1903, x64 | Microsoft Store, `.exe` installer |
+| Windows | 10 version 1903, x64 or ARM64 | Microsoft Store (x64), `.exe` installer (x64 and ARM64) |
 | Linux | x64, PipeWire and xdg-desktop-portal | AppImage, `.deb`, `.rpm`, `.pacman`, Nix flake |
 
 - On Windows, native capture needs build 19041 (Windows 10 version 2004). Older builds fall back to browser capture.
@@ -67,15 +70,16 @@ OpenScreen is a free, MIT-licensed screen recorder and video editor for Windows,
 
 ## Is there an ARM64 build for Windows or Linux?
 
-**No packaged one.** Windows and Linux releases are x64 only.
+**On Windows, yes. On Linux, through Nix only.**
 
-- On ARM64 Linux, the Nix flake builds OpenScreen from source for `aarch64-linux`.
+- Windows on ARM gets its own `.exe` installer on the [Releases](https://github.com/getopenscreen/openscreen/releases) page. The Microsoft Store package is x64 only.
+- Linux packages are x64 only. On ARM64 Linux, the Nix flake builds OpenScreen from source for `aarch64-linux`.
 - Apple Silicon Macs get a native `.dmg`.
 
 ## Can I install OpenScreen with winget, Homebrew or Flathub?
 
 - **winget:** yes, through the Store source: `winget install --source msstore OpenScreen`.
-- **Homebrew:** yes, from the official tap: `brew install --cask getopenscreen/openscreen/openscreen`. Every stable release updates the cask.
+- **Homebrew:** yes: `brew install --cask openscreen`, from Homebrew's main cask list, or from the official tap: `brew install --cask getopenscreen/openscreen/openscreen`. Both follow every stable release. The old `siddharthvaddem/openscreen` tap stops at v1.5.0.
 - **Flathub:** there is no listing.
 
 ## Is this the original OpenScreen project?
@@ -84,7 +88,7 @@ OpenScreen is a free, MIT-licensed screen recorder and video editor for Windows,
 
 - Siddharth Vaddem created OpenScreen and archived the [original repository](https://github.com/siddharthvaddem/openscreen) after v1.5.0.
 - Development moved to [getopenscreen/openscreen](https://github.com/getopenscreen/openscreen) with his approval, under the same name and the same MIT license.
-- The archived README calls this project a community-driven spin-off led by one of the core contributors. That is Etienne Lescot, who maintains it. The README's link, github.com/EtienneLescot/openscreen, redirects to the current repository.
+- The archived README now points to this repository. Etienne Lescot, one of the original core contributors, maintains it.
 - The archived repository receives no updates. [Picking up OpenScreen](/blog/2026/06/15/picking-up-openscreen/) explains the handover.
 
 ## Is OpenScreen related to openscreen.io or openscreen.net?
@@ -98,7 +102,7 @@ OpenScreen is a free, MIT-licensed screen recorder and video editor for Windows,
 |---|---|
 | Website | [getopenscreen.com](https://getopenscreen.com/) |
 | Source code, releases and issues | [github.com/getopenscreen/openscreen](https://github.com/getopenscreen/openscreen) |
-| Microsoft Store | [apps.microsoft.com/detail/9MXQ1HQJL5G5](https://apps.microsoft.com/detail/9MXQ1HQJL5G5) |
+| Microsoft Store | [apps.microsoft.com/detail/9MXQ1HQJL5G5](https://apps.microsoft.com/detail/9MXQ1HQJL5G5?cid=website) |
 | Discord | [getopenscreen.com/discord](https://getopenscreen.com/discord/) |
 | Original project, archived and read-only | [github.com/siddharthvaddem/openscreen](https://github.com/siddharthvaddem/openscreen) |
 
@@ -108,13 +112,39 @@ On Windows and macOS, the native recorders write fragmented MP4 in one-second fr
 
 Bug reports and feature requests go to [GitHub issues](https://github.com/getopenscreen/openscreen/issues).
 
+## Why does OpenScreen quit on macOS when I choose what to record?
+
+**Most likely, another app asks it to quit.** Some Mac utilities quit an app as soon as they decide its last window has closed. One example is the **Quit on close** option of [Vorssaint](https://github.com/vorssaint/vorssaint-utils), when it is turned on. It does not count the HUD, OpenScreen's recording bar, as a window, because the HUD floats above other windows. It then quits OpenScreen a second or two after either of these:
+
+- On macOS 15.2 and later, the HUD hides while Apple's system picker is open.
+- Before macOS 15.2, OpenScreen's own source window closes once you pick, so the app can disappear during the countdown.
+
+OpenScreen closes as it does with ⌘Q: no error message and no crash report.
+
+- **To fix it**, add OpenScreen to the utility's exceptions, or turn the option off. In Vorssaint: **Quit on close**, **Exceptions**, **Add app…**.
+- **To see which app asked**, run this in Terminal right after OpenScreen closes. On each line, the name after the time is an app that sent a quit request:
+
+```sh
+/usr/bin/log show --last 5m --info --style compact --predicate 'eventMessage CONTAINS "AESendMessage(aevt,quit"'
+```
+
+## Why can't I click the recording bar on Windows 10?
+
+**Update to OpenScreen 2.1.0: it fixes this.** In 2.0.0, on Windows 10 and on Windows 11 before version 22H2, the protection that keeps the recording bar out of your videos also blocked its clicks ([issue #1105](https://github.com/getopenscreen/openscreen/issues/1105)). Since 2.1.0, OpenScreen leaves that protection off on those versions, so the bar takes clicks. It can then appear in your recordings.
+
+If you set `OPENSCREEN_DISABLE_CONTENT_PROTECTION` to work around the problem in 2.0.0, remove it, then sign out of Windows and back in:
+
+```powershell
+reg delete HKCU\Environment /v OPENSCREEN_DISABLE_CONTENT_PROTECTION /f
+```
+
 ## What doesn't OpenScreen do?
 
 If you need any of these, OpenScreen is not the right tool:
 
 - **Hosted sharing.** No share links, cloud storage, team workspaces or comments. Your files stay on your disk. See [OpenScreen as a Loom alternative](/alternatives/loom/).
 - **Live streaming.** See [OpenScreen vs OBS Studio](/compare/openscreen-vs-obs/).
-- **Caption files.** Captions are burned into the video. There is no SRT or VTT export. See [Captions](./captions.md).
+- **Caption files from the editor or the CLI.** Both burn captions into the video and write no SRT or VTT file; an agent can write one with `exportCaptions`. See [Captions](./captions.md).
 - **Mobile.** No mobile app, and no iOS or Android capture.
 
 ## How do I get started?
@@ -130,5 +160,6 @@ Checked September 2026:
 - Original repository and its archive notice: [github.com/siddharthvaddem/openscreen](https://github.com/siddharthvaddem/openscreen)
 - Official Homebrew tap: [github.com/getopenscreen/homebrew-openscreen](https://github.com/getopenscreen/homebrew-openscreen)
 - Open Screen: [openscreen.io](https://openscreen.io/)
+- Vorssaint's *Quit on close* option, checked October 2026: [github.com/vorssaint/vorssaint-utils](https://github.com/vorssaint/vorssaint-utils)
 
 Open Screen, Loom, OBS Studio and the other product names on this page are trademarks of their respective owners. OpenScreen is not affiliated with Open Screen (openscreen.io), Loom or OBS Studio.

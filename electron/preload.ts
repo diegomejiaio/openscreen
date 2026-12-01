@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, sharedTexture, webUtils } from "electron";
 import type { NativeLinuxRecordingRequest } from "../src/lib/nativeLinuxRecording";
-import type { NativeMacRecordingRequest } from "../src/lib/nativeMacRecording";
+import type {
+	NativeMacPresenterOverlayEvent,
+	NativeMacRecordingRequest,
+} from "../src/lib/nativeMacRecording";
 import type { NativeWindowsRecordingRequest } from "../src/lib/nativeWindowsRecording";
 import type { RecordingSession, StoreRecordedSessionInput } from "../src/lib/recordingSession";
 import type { ShortcutBinding } from "../src/lib/shortcuts";
@@ -14,9 +17,11 @@ import {
 	AI_EDITION_MCP_HOST_CHANNEL,
 	AI_EDITION_MCP_REQUEST_CHANNEL,
 	AI_EDITION_MCP_RESPONSE_CHANNEL,
+	AI_EDITION_OPEN_PROJECT_CHANNEL,
 	NATIVE_BRIDGE_CHANNEL,
 	type NativeBridgeRequest,
 } from "../src/native/contracts";
+import type { UpdateBadge } from "./background-update";
 import type { RecordingPrefs } from "./ipc/handlers";
 import type {
 	SttStatusEvent,
@@ -168,6 +173,32 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getLastPickedSource: (): Promise<string | null> => {
 		return ipcRenderer.invoke("get-last-picked-source");
 	},
+	prepareCameraPreviewCapture: () =>
+		ipcRenderer.invoke("camera-preview:prepare-capture") as Promise<number | undefined>,
+	restoreCameraPreviewCapture: (token: number) =>
+		ipcRenderer.invoke("camera-preview:restore-capture", token) as Promise<void>,
+	onCameraPreviewAvailability: (callback: (available: boolean) => void) => {
+		const listener = (_event: Electron.IpcRendererEvent, available: boolean) => callback(available);
+		ipcRenderer.on("camera-preview:availability", listener);
+		return () => ipcRenderer.removeListener("camera-preview:availability", listener);
+	},
+	configureCameraPreview: (enabled: boolean, visible: boolean): Promise<void> =>
+		ipcRenderer.invoke("camera-preview:configure", enabled, visible),
+	sendCameraPreviewFrame: (jpeg: string, aspectRatio: number): Promise<void> =>
+		ipcRenderer.invoke("camera-preview:frame", jpeg, aspectRatio),
+	resizeCameraPreview: (width: number): Promise<void> =>
+		ipcRenderer.invoke("camera-preview:resize", width),
+	hideCameraPreview: (): Promise<void> => ipcRenderer.invoke("camera-preview:hide"),
+	onCameraPreviewFrame: (callback: (jpeg: string) => void) => {
+		const listener = (_event: Electron.IpcRendererEvent, jpeg: string) => callback(jpeg);
+		ipcRenderer.on("camera-preview:frame", listener);
+		return () => ipcRenderer.removeListener("camera-preview:frame", listener);
+	},
+	onCameraPreviewHidden: (callback: () => void) => {
+		const listener = () => callback();
+		ipcRenderer.on("camera-preview:hidden", listener);
+		return () => ipcRenderer.removeListener("camera-preview:hidden", listener);
+	},
 	openNotes: () => {
 		return ipcRenderer.invoke("open-notes");
 	},
@@ -235,12 +266,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getRecordedVideoPath: () => {
 		return ipcRenderer.invoke("get-recorded-video-path");
 	},
+	reportRecordingOutcome: (outcome: import("../src/lib/recordingSession").RecordingOutcome) =>
+		ipcRenderer.invoke("recording-outcome", outcome),
+
 	setRecordingState: (
 		recording: boolean,
 		recordingId?: number,
 		cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode,
+		reserveOnly?: boolean,
 	) => {
-		return ipcRenderer.invoke("set-recording-state", recording, recordingId, cursorCaptureMode);
+		return ipcRenderer.invoke(
+			"set-recording-state",
+			recording,
+			recordingId,
+			cursorCaptureMode,
+			reserveOnly,
+		);
 	},
 	isNativeWindowsCaptureAvailable: () => {
 		return ipcRenderer.invoke("is-native-windows-capture-available");
@@ -293,6 +334,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	startNativeMacRecording: (request: NativeMacRecordingRequest) => {
 		return ipcRenderer.invoke("start-native-mac-recording", request);
+	},
+	onNativeMacPresenterOverlayChanged: (
+		callback: (event: NativeMacPresenterOverlayEvent) => void,
+	) => {
+		const listener = (_: unknown, event: NativeMacPresenterOverlayEvent) => callback(event);
+		ipcRenderer.on("native-mac-presenter-overlay-changed", listener);
+		return () => ipcRenderer.removeListener("native-mac-presenter-overlay-changed", listener);
 	},
 	onNativeMacSystemAudioUnavailable: (callback: () => void) => {
 		const listener = () => callback();
@@ -361,6 +409,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	saveRecordedVoiceover: (data: ArrayBuffer) => {
 		return ipcRenderer.invoke("save-recorded-voiceover", data);
+	},
+	stageClickSoundHit: (name: string, data: ArrayBuffer) => {
+		return ipcRenderer.invoke("stage-click-sound-hit", name, data);
 	},
 	setCurrentVideoPath: (path: string) => {
 		return ipcRenderer.invoke("set-current-video-path", path);
@@ -483,12 +534,45 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	 *  the box is up, NOT when it is dismissed — there is no verdict to wait for, unlike
 	 *  `checkForUpdates` above. */
 	showAbout: () => ipcRenderer.invoke("show-about") as Promise<void>,
+	/** The tray's and the app menu's Save Diagnostics: main asks where, then shows the file. */
+	saveDiagnostics: () => ipcRenderer.invoke("save-diagnostics") as Promise<void>,
 	/** The full update veto, asked fresh. `getAppInfo().canCheckForUpdates` answers only the
 	 *  permanent half; this one also answers "not mid-take", so it is only correct for a caller
 	 *  that asks at the moment it shows the affordance. */
 	canCheckForUpdatesNow: () => ipcRenderer.invoke("can-check-for-updates-now") as Promise<boolean>,
+	/** The update button's state: null hides it. Found by the main process's background check. */
+	getUpdateBadge: () => ipcRenderer.invoke("get-update-badge") as Promise<UpdateBadge | null>,
+	onUpdateBadgeChanged: (callback: (badge: UpdateBadge | null) => void) => {
+		const listener = (_event: unknown, badge: UpdateBadge | null) => callback(badge);
+		ipcRenderer.on("update-badge-changed", listener);
+		return () => ipcRenderer.removeListener("update-badge-changed", listener);
+	},
+	/** The button's click. Resolves at once; the dialogs or the restart that follow are the main
+	 *  process's. */
+	applyUpdate: () => ipcRenderer.invoke("apply-update") as Promise<void>,
 	revealInFolder: (filePath: string) => {
 		return ipcRenderer.invoke("reveal-in-folder", filePath);
+	},
+	checkRecordingStorage: () => {
+		return ipcRenderer.invoke("check-recording-storage") as Promise<
+			{ success: true } | { success: false; error: string }
+		>;
+	},
+	getRecordingsDir: () => {
+		return ipcRenderer.invoke("get-recordings-dir") as Promise<{
+			path: string;
+			isDefault: boolean;
+		}>;
+	},
+	chooseRecordingsDir: () => {
+		return ipcRenderer.invoke("choose-recordings-dir") as Promise<
+			{ success: true; path: string } | { success: false; canceled?: boolean; message?: string }
+		>;
+	},
+	resetRecordingsDir: () => {
+		return ipcRenderer.invoke("reset-recordings-dir") as Promise<
+			{ success: true; path: string } | { success: false; message?: string }
+		>;
 	},
 	getShortcuts: () => {
 		return ipcRenderer.invoke("get-shortcuts");
@@ -498,6 +582,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	updateGlobalShortcut: (binding: ShortcutBinding) => {
 		return ipcRenderer.invoke("update-global-shortcut", binding);
+	},
+	isGlobalShortcutAvailable: (): Promise<boolean> => {
+		return ipcRenderer.invoke("is-global-shortcut-available");
 	},
 	setLocale: (locale: string) => {
 		return ipcRenderer.invoke("set-locale", locale);
@@ -525,10 +612,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	hideCountdownOverlay: (runId: number) => {
 		return ipcRenderer.invoke("countdown-overlay-hide", runId);
 	},
-	onCountdownOverlayValue: (callback: (value: number | null) => void) => {
-		const listener = (_event: unknown, value: number | null) => callback(value);
+	onCountdownOverlayValue: (callback: (value: number | null, runId: number) => void) => {
+		const listener = (_event: unknown, value: number | null, runId: number) =>
+			callback(value, runId);
 		ipcRenderer.on("countdown-overlay-value", listener);
 		return () => ipcRenderer.removeListener("countdown-overlay-value", listener);
+	},
+	notifyCountdownOverlayCleared: (runId: number) => {
+		ipcRenderer.send("countdown-overlay-cleared", runId);
 	},
 	onRequestSaveBeforeClose: (callback: () => Promise<boolean> | boolean) => {
 		const listener = async () => {
@@ -588,6 +679,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			ipcRenderer.send(AI_EDITION_MCP_HOST_CHANNEL, false);
 		};
 	},
+	// The project the editor holds, for `openscreen mcp` in another process (#1138).
+	setAiEditionOpenProject: (projectId: string | null) => {
+		ipcRenderer.send(AI_EDITION_OPEN_PROJECT_CHANNEL, projectId);
+	},
 	stt: {
 		transcribe: (request: SttTranscribeRequest): Promise<SttTranscribeResponse> => {
 			return ipcRenderer.invoke("stt:transcribe", request) as Promise<SttTranscribeResponse>;
@@ -612,6 +707,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	cliDone: (result: import("../src/lib/cliContracts").CliDoneResult) => {
 		return ipcRenderer.invoke("cli-done", result);
+	},
+	// The export runner's own files, in chunks. See electron/cli/runnerHost.ts.
+	cliExportFileSize: (file: import("../src/lib/cliContracts").CliExportFile) => {
+		return ipcRenderer.invoke("cli-export-file-size", file);
+	},
+	cliExportFileRead: (
+		file: import("../src/lib/cliContracts").CliExportFile,
+		offset: number,
+		length: number,
+	) => {
+		return ipcRenderer.invoke("cli-export-file-read", file, offset, length);
+	},
+	cliExportFileWrite: (data: Uint8Array, position: number) => {
+		return ipcRenderer.invoke("cli-export-file-write", data, position);
+	},
+	cliExportFileCommit: () => {
+		return ipcRenderer.invoke("cli-export-file-commit");
 	},
 	onCliStopRecording: (callback: () => void) => {
 		const listener = () => callback();

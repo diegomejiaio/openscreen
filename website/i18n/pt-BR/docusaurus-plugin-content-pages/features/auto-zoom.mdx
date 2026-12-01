@@ -28,11 +28,11 @@ Esta página é publicada pelo projeto OpenScreen. Os dados sobre Screen Studio,
 | Cada zoom automático | 1,25×, 1,5× ou 1,8×, a maior profundidade que mantém os cliques dele visíveis, com o foco seguindo o cursor |
 | Início e fim | Os primeiros 2,5 segundos e o último segundo do vídeo ficam sem zoom |
 | IA, rede ou chave | Nenhuma |
-| Profundidades de zoom manual | 1,25×, 1,5×, 1,8×, 2,2×, 3,5× ou 5× |
+| Níveis de zoom manual | Predefinições de 1,5×, 1,8×, 2,2× e 3,5×, ou qualquer nível de 1× a 5× |
 | Foco | Um ponto que você posiciona, ou o cursor gravado |
 | Câmera 3D | Desativada, tela virada para a esquerda ou para a direita, ou Órbita 3D |
 | Linha de comando | A opção `--auto-zoom` do comando `export` |
-| Plataformas | Windows 10 (1903 ou posterior) e 11, x64. macOS 13 ou posterior, Apple Silicon e Intel. Linux, x64 |
+| Plataformas | Windows 10 (1903 ou posterior) e 11, x64 e ARM64. macOS 13 ou posterior, Apple Silicon e Intel. Linux, x64 |
 | Preço | Grátis, inclusive para uso comercial. Licença MIT |
 
 ## Como os zooms automáticos funcionam {#how-automatic-zooms-work}
@@ -54,7 +54,7 @@ Alguns detalhes importam na prática:
 - **Os resultados são zooms comuns.** Clique em um para mudar sua profundidade, câmera 3D ou foco, arraste as bordas para mover o início e o fim, ou apague-o.
 - **Ele roda depois de cada gravação.** Cada nova gravação recebe seus zooms ao abrir no editor. Para evitar isso, desative **Zoom automático após a gravação** no modo **Gravar** do editor. Para rodá-lo quando quiser, escolha **Zooms automáticos** no editor, ou passe `--auto-zoom` na linha de comando.
 - **Ele avisa quando nada se qualifica.** O editor informa que nenhum momento de zoom automático foi encontrado.
-- **Ele funciona a partir de cliques gravados.** Os cliques são gravados no Windows. No macOS, eles exigem a permissão de Acessibilidade, e no Linux seu usuário precisa estar no grupo `input`.
+- **Ele funciona a partir de cliques gravados.** Os cliques são gravados no Windows. No macOS, eles exigem a permissão de Acessibilidade, e no Linux seu usuário precisa de acesso de leitura ao mouse, por uma regra do udev (recomendada) ou pelo grupo `input` ([Cliques do mouse no Wayland](/docs/installation/#mouse-clicks-on-wayland)).
 - **Apontar não é clicar.** Um ponteiro mantido parado enquanto você fala sobre algo não recebe zoom. Adicione um manualmente com `Z`.
 
 O mesmo menu tem um segundo item, **Cortes inteligentes**, marcado *Com IA*. É um recurso diferente: ele pede ao agente de chat opcional para cortar tempo morto. Ele espera a transcrição da gravação, e só funciona depois que você conecta um provedor de IA com sua própria chave. Veja [Edição com IA](/docs/ai-editing/).
@@ -64,7 +64,7 @@ O mesmo menu tem um segundo item, **Cortes inteligentes**, marcado *Com IA*. É 
 Os zooms automáticos são um ponto de partida. As mesmas regiões de zoom podem ser posicionadas e ajustadas manualmente.
 
 - **Adicione um zoom com `Z`.** Ele é inserido no cursor de reprodução em 1,8×, com o foco no centro do quadro. Arraste as bordas para definir quando ele começa e termina.
-- **Seis profundidades.** 1,25×, 1,5×, 1,8×, 2,2×, 3,5× e 5×.
+- **Qualquer nível até 5×.** Predefinições de 1,5×, 1,8×, 2,2× e 3,5×, ou um nível digitado de 1× a 5×.
 - **Dois modos de foco.** Manual mantém um ponto: arraste o marcador de foco na pré-visualização, ou redefina-o para o centro. Automático segue o cursor gravado.
 - **Um botão para todos os zooms.** A mira de Foco automático na barra de ferramentas faz todos os zooms seguirem o cursor. Desative-a e cada zoom volta para a própria configuração.
 - **Câmera 3D.** Cada zoom pode ficar plano, virar a tela para a esquerda ou para a direita, ou voar com uma câmera Órbita 3D que segue o foco do zoom.
@@ -78,7 +78,7 @@ Um zoom manual com foco manual não precisa de dados de cursor, então também f
 
 O mesmo movimento gravado conduz o cursor na exportação. A aba Cursor mostra ou oculta o cursor e define tamanho, suavização, desfoque de movimento, rebote de clique e impacto do clique. O caminho do cursor é suavizado da mesma forma na pré-visualização e na exportação, então a pré-visualização corresponde ao arquivo.
 
-O rebote de clique precisa de cliques gravados. No macOS isso exige a permissão de Acessibilidade, e no Linux seu usuário precisa estar no grupo `input`. [Gravação](/docs/recording/) lista o que cada plataforma captura.
+O rebote de clique precisa de cliques gravados. No macOS isso exige a permissão de Acessibilidade, e no Linux, acesso de leitura ao mouse, por uma regra do udev ou pelo grupo `input`. [Gravação](/docs/recording/) lista o que cada plataforma captura.
 
 <DemoLoop name="3d-cursors" />
 
@@ -118,6 +118,6 @@ Dados sobre Screen Studio, Cap e Camtasia, verificados em setembro de 2026:
 - Zooms automáticos e manuais do Cap, e MP4s importados: [cap.so/docs/recording/studio-mode](https://cap.so/docs/recording/studio-mode)
 - SmartFocus do Camtasia e sua exigência de `.trec`: [techsmith.com/camtasia/features/ai-auto-zoom-and-pan](https://www.techsmith.com/camtasia/features/ai-auto-zoom-and-pan/)
 
-Os dados do OpenScreen descrevem a versão 1.11.0 e remetem à documentação dele acima.
+Os dados do OpenScreen descrevem a versão 2.1.0 e remetem à documentação dele acima.
 
 Screen Studio, Cap e Camtasia são marcas registradas dos respectivos proprietários. O OpenScreen é um projeto independente e não é afiliado nem endossado por nenhum deles.

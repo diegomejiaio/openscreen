@@ -47,6 +47,7 @@
 		"cameraCaptureUnavailable": "Impossible d'ouvrir la caméra. Enregistrement sans elle.",
 		"microphoneDefaulted": "Micro choisi non identifié. Enregistrement de l'entrée par défaut.",
 		"microphoneUnavailable": "Cette version de macOS ne permet pas d'enregistrer le micro. Enregistrement sans lui.",
+		"restartFailed": "Le nouvel enregistrement n'a pas pu démarrer. Le précédent a été supprimé.",
 		"permissionDenied": "Permission d'enregistrement refusée. Veuillez autoriser l'enregistrement d'écran.",
 		"accessibilityAllowAndRetry": "Autorisez l'accès Accessibilité pour OpenScreen, puis appuyez de nouveau sur enregistrer pour lancer le compte à rebours.",
 		"cursorAccessibilityUnavailable": "L'accès à Accessibilité est désactivé. L'enregistrement continue, mais les effets du curseur peuvent être limités. Activez-le dans Réglages Système pour profiter de tous les effets du curseur.",
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Sélectionnez une région pour copier ses attributs",
 		"nothingToPaste": "Aucun attribut copié pour l'instant",
 		"pasteAssetMissing": "Le fichier de cette piste audio n'est pas dans ce projet",
+		"pasteEffectOverlap": "Un autre effet joue déjà à cet endroit : un seul effet à la fois",
 		"kinds": {
 			"zoom": "Zoom",
 			"speed": "Vitesse",
@@ -140,7 +142,10 @@
 			"noScreensFound": "Aucun écran trouvé",
 			"noWindowsFound": "Aucune fenêtre trouvée",
 			"cancel": "Annuler"
-		}
+		},
+		"recordingsFolder": "Dossier des enregistrements",
+		"resetRecordingsFolder": "Réinitialiser par défaut",
+		"recordingsFolderFailed": "Impossible de passer à ce dossier"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Ouvrez d'abord un projet",
@@ -156,6 +161,7 @@
 		"close": "Fermer",
 		"transcriptReady": "Transcription prête",
 		"regenerateAs": "Régénérer en",
+		"namesAndTerms": "Noms et termes",
 		"auto": "Auto",
 		"regenerate": "Régénérer",
 		"regenerateTip": "Régénérer : transcrire à nouveau dans la langue choisie",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Échec de l'export.",
 		"writingFile": "Écriture du fichier…",
 		"renderingFrames": "Rendu des images",
+		"renderingGif": "Export du GIF",
 		"framesEta": "{{current}} / {{total}} images · ETA {{eta}}s",
 		"preparingEncoder": "Préparation de l'encodeur…",
 		"close": "Fermer",
@@ -209,7 +216,12 @@
 		"exportFailed": "Échec de l'export",
 		"failedToWriteFile": "Échec de l'écriture du fichier",
 		"qualityUpscaleWarning": "Upscaling",
-		"nothingToExport": "Rien à exporter — la timeline est vide."
+		"nothingToExport": "Rien à exporter — la timeline est vide.",
+		"validationFailed": "La vidéo exportée n’a pas pu être validée. Le fichier de destination n’a pas été remplacé. Réessayez l’exportation.",
+		"noReadableFrames": "Aucune image vidéo n’a été exportée. Vérifiez que les clips contiennent une vidéo lisible avant de réessayer.",
+		"cameraEnded": "Impossible d’exporter le clip {{clip}} : la vidéo de la caméra se termine avant le début de ce clip. Réenregistrez la caméra ou retirez sa piste avant d’exporter.",
+		"cameraUnreadable": "Impossible d’exporter le clip {{clip}} : la vidéo de la caméra ne contient aucune image lisible au début du clip. Réenregistrez la caméra ou retirez sa piste avant d’exporter.",
+		"screenUnreadable": "Impossible d’exporter le clip {{clip}} : la vidéo de l’écran est illisible au début du clip. Vérifiez l’enregistrement ou ajustez le clip avant de réessayer."
 	},
 	"inspector": {
 		"resetFocusPoint": "Réinitialiser le point de focus",
@@ -223,7 +235,19 @@
 		"cropDescription": "Recadrer l'enregistrement — choisissez un format et zoomez sur la région à conserver.",
 		"openCrop": "Ouvrir le recadrage…",
 		"deleteRegion": "Supprimer la zone",
-		"freehandRendersAsBox": "À l'export, un tracé libre est couvert par sa boîte englobante — on couvre trop, jamais trop peu."
+		"freehandRendersAsBox": "À l'export, un tracé libre est couvert par sa boîte englobante — on couvre trop, jamais trop peu.",
+		"effectError": "Ne compile pas sur cet ordinateur",
+		"effectTarget": "S'applique à",
+		"effectTargetImage": "Image",
+		"effectTargetText": "Textes",
+		"effectTargetBoth": "Les deux",
+		"effectCost": "Coût",
+		"effectTierLight": "Léger",
+		"effectTierMedium": "Moyen",
+		"effectTierHeavy": "Lourd",
+		"effectTierVeryHeavy": "Très lourd",
+		"effectCode": "Code",
+		"copyEffectCode": "Copier le code"
 	},
 	"chat": {
 		"changeProvider": "Changer de fournisseur",
@@ -268,7 +292,7 @@
 			"subtitle": "Le chat édite votre vidéo en discutant avec un modèle de langage. Choisissez le fournisseur auquel vous faites confiance et connectez une clé API pour commencer.",
 			"feature1": "Couper les silences, resserrer les pauses, supprimer les tics de langage",
 			"feature2": "Ajouter des sous-titres, zoomer sur la caméra, générer un titre",
-			"feature3": "Réécrire une section, reformuler ou découper un clip à la demande",
+			"feature3": "Réécrire une section, reformuler ou réorganiser les clips à la demande",
 			"cta": "Configurer un fournisseur",
 			"disclaimer": "La transcription de votre vidéo sera envoyée au fournisseur que vous choisissez. Rien n'est partagé tant que vous n'en connectez pas un."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Changer ou créer des sessions",
 			"empty": "Aucune conversation pour l'instant.",
 			"msgsCount": "{{count}} messages · {{date}}"
-		}
+		},
+		"stop": "Arrêter",
+		"stopping": "Arrêt en cours…",
+		"stopped": "Vous avez arrêté ce tour. Les modifications déjà appliquées sont conservées.",
+		"stopFailed": "Impossible d’arrêter le tour de l’agent.",
+		"usageComplete": "{{tokens}} tokens",
+		"usagePartial": "{{tokens}} tokens connus · incomplet",
+		"usageUnavailable": "Utilisation des tokens indisponible",
+		"usageCoverage": "{{counted}} appels au modèle comptés sur {{calls}}",
+		"usageInput": "Entrée : {{tokens}}",
+		"usageOutput": "Sortie : {{tokens}}",
+		"usageCachedInput": "Entrée en cache déclarée : {{tokens}}",
+		"usageCacheCreation": "Entrée de création du cache déclarée : {{tokens}}",
+		"usageReasoning": "Sortie de raisonnement déclarée : {{tokens}}",
+		"executionSteps": "Étapes d’exécution",
+		"stepStatus": {
+			"running": "En cours",
+			"succeeded": "Réussi",
+			"failed": "Échec",
+			"stopped": "Arrêté"
+		},
+		"stepReasoning": "Raisonnement"
 	},
 	"newProjectDialog": {
 		"title": "Nouveau projet",
@@ -319,7 +364,15 @@
 		"openHint": "pour ouvrir",
 		"browseFiles": "Parcourir les fichiers…",
 		"deleteProject": "Supprimer le projet",
-		"confirmDelete": "Supprimer ce projet ? Vos enregistrements sont conservés."
+		"confirmDelete": "Supprimer ce projet ? Vos enregistrements sont conservés.",
+		"confirmDeleteProject": "Supprimer ce projet ?",
+		"alsoTrash": "Placer aussi ses enregistrements dans la Corbeille ({{size}})",
+		"alsoRecycle": "Placer aussi ses enregistrements dans la Corbeille ({{size}})",
+		"recordingsKeptFor": "Les enregistrements utilisés par {{projects}} sont conservés.",
+		"recordingsKeptUnreadable": "Certains projets n'ont pas pu être lus : les enregistrements de ce projet sont donc conservés.",
+		"trashFailed": "Impossible de placer les enregistrements dans la Corbeille. Les supprimer définitivement ?",
+		"recycleFailed": "Impossible de placer les enregistrements dans la Corbeille. Les supprimer définitivement ?",
+		"deletePermanently": "Supprimer définitivement"
 	},
 	"editClipDialog": {
 		"title": "Modifier le clip",
@@ -330,20 +383,14 @@
 		"duration": "Durée finale",
 		"reset": "Réinitialiser",
 		"apply": "Appliquer",
+		"rotation": "Rotation",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Retourner l'image, par ex. pour une caméra montée à l'envers",
 		"pickClipTitle": "Choisissez un clip à modifier",
 		"clipLabel": "Clip {{index}}",
 		"volume": "Volume",
 		"mute": "Muet"
-	},
-	"insertSourceDialog": {
-		"title": "Insérer la source",
-		"subtitle": "Où placer « {{assetLabel}} » sur la timeline ?",
-		"addBefore": "Ajouter avant",
-		"addBeforeDesc": "Insère toute la source avant le clip cible.",
-		"addAfter": "Ajouter après",
-		"addAfterDesc": "Insère toute la source après le clip cible.",
-		"split": "Diviser ici et insérer",
-		"splitDesc": "Divise le clip cible au point de dépose et insère la source entre les deux."
 	},
 	"cropDialog": {
 		"subtitle": "Faites glisser la zone ou ses poignées pour ajuster la zone de recadrage"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Effort de raisonnement",
 		"apiKeyLabel": "Clé API",
 		"apiKeyHintStored": "Stockée dans safeStorage. Laissez vide pour conserver l'entrée existante.",
-		"projectEditsLabel": "Modifications du projet",
+		"projectEditsLabel": "Modifications par l'agent",
 		"projectEditsHint": "Si désactivé, l'agent doit demander avant de modifier la timeline. Les modifications sont toujours annulables.",
 		"allowAgentEdits": "Autoriser l'agent à modifier le projet",
 		"disconnect": "Déconnecter",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "Serveur MCP",
-		"description": "Permettez aux clients MCP que vous lancez vous-même, comme Claude Code ou Codex, d’utiliser les outils d’édition IA sur le projet ouvert dans l’éditeur. Ils se connectent avec leurs propres comptes ; OpenScreen ne les voit jamais.",
+		"description": "Permettez aux clients MCP que vous lancez vous-même, comme Claude Code ou Codex, d’utiliser les outils d’édition IA sur n’importe lequel de vos projets, pas seulement celui ouvert dans l’éditeur. Ils se connectent avec leurs propres comptes ; OpenScreen ne les voit jamais.",
 		"enableLabel": "Serveur",
 		"enable": "Activer le serveur MCP",
-		"editsLabel": "Modifications du projet",
-		"allowEdits": "Autoriser les clients MCP à modifier le projet",
-		"editsHint": "Désactivé par défaut : les clients peuvent lire le projet, et toute modification qu’ils tentent est refusée. Une fois activé, chaque modification est enregistrée dès qu’elle est appliquée et peut être annulée.",
+		"editsLabel": "Modifications par MCP",
+		"allowEdits": "Autoriser les clients MCP à modifier vos projets, enregistrer et exporter",
+		"editsHint": "Désactivé par défaut : les clients peuvent lire vos projets, et chaque modification, enregistrement ou export tenté est refusé. Une fois activé, chaque modification est enregistrée dès son arrivée ; une modification du projet ouvert dans l’éditeur peut y être annulée.",
 		"statusRunning": "En cours",
 		"statusOff": "Désactivé",
 		"statusError": "Arrêté",

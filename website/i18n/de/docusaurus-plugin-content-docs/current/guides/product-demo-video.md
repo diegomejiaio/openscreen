@@ -28,14 +28,14 @@ Unter Windows und macOS klickst du im HUD auf **Open Notes**. Das öffnet ein Fe
 Das Notizfenster dient auch als Teleprompter. **Start auto-scroll** scrollt den Text mit einer Geschwindigkeit von 10 bis 100. Die Schriftgröße reicht von 14 bis 48 px, und **Mirror horizontally** spiegelt den Text.
 
 :::caution
-Unter Windows hält OpenScreen das HUD und das Notizfenster aus der Aufnahme heraus. Unter macOS kann es das nicht garantieren, lass das Notizfenster dort also auf einem Bildschirm, den du nicht aufnimmst. Unter macOS und Linux nutzt du **Hide HUD**, wenn das HUD auf dem aufgenommenen Bildschirm liegt.
+Unter Windows 11 22H2 und neuer hält OpenScreen das HUD und das Notizfenster aus der Aufnahme heraus; unter älteren Windows-Versionen nur das Notizfenster. Unter macOS kann es das nicht garantieren, lass das Notizfenster dort also auf einem Bildschirm, den du nicht aufnimmst. Unter macOS und Linux nutzt du **Hide HUD**, wenn das HUD auf dem aufgenommenen Bildschirm liegt.
 :::
 
 ## 2. Den Bildschirm oder ein Fenster aufnehmen {#2-record-the-screen-or-a-window}
 
 1. Unter Windows und macOS öffnest du die Quellenauswahl und wählst unter **Bildschirme** einen Bildschirm oder unter **Fenster** ein einzelnes Fenster. Unter macOS 15.2 und neuer wählst du Bildschirm oder Fenster stattdessen in der Systemauswahl von Apple aus. Unter Linux gibt es keine Auswahl in der App: Das Systemportal fragt bei jedem Take nach der Quelle. OpenScreen hat keine Bereichsaufnahme. Nimm also das Fenster oder den Bildschirm auf und schneide den Clip dann im Editor zu.
 2. Schalte das Mikrofon ein und prüfe seine Pegelanzeige. Schalte Systemaudio ein, wenn das Produkt Töne macht, und die Webcam, wenn du im Bild sein willst.
-3. Behalte den bearbeitbaren Cursormodus, den Standard: Der Zeiger wird als Daten aufgezeichnet, du kannst ihn also später neu gestalten. Klicks werden unter Windows aufgezeichnet. Unter macOS brauchen sie die Berechtigung „Bedienungshilfen“. Unter Linux muss dein Benutzer in der Gruppe `input` sein, und Tippen zum Klicken auf dem Touchpad wird nicht erfasst ([Details](../installation.md#mouse-clicks-on-wayland)).
+3. Behalte den bearbeitbaren Cursormodus, den Standard: Der Zeiger wird als Daten aufgezeichnet, du kannst ihn also später neu gestalten. Klicks werden unter Windows aufgezeichnet. Unter macOS brauchen sie die Berechtigung „Bedienungshilfen“. Unter Linux braucht dein Benutzer Lesezugriff auf die Maus, über eine udev-Regel (empfohlen) oder die Gruppe `input`, und Tippen zum Klicken auf dem Touchpad wird nicht erfasst ([Details](../installation.md#mouse-clicks-on-wayland)).
 4. Starte die Aufnahme. Vorher läuft ein 3-2-1-Countdown, der sich nicht abschalten lässt.
 
 OpenScreen nimmt mit angestrebten 60 fps auf, unter Windows und macOS bis 3840×2160. Unter Linux entspricht die Größe dem, was der Compositor liefert. Während der Aufnahme kannst du pausieren, den Take neu starten, ihn abbrechen oder stoppen.
@@ -63,7 +63,7 @@ Der Tab **Composition** gestaltet das Bild. Sein Hintergrundabschnitt bietet 18 
 
 OpenScreen setzt sie, sobald sich die Aufnahme im Editor öffnet: Es liest die aufgezeichneten Klicks und zoomt auf sie, ohne Netzwerk und ohne Modell. Hat sich die Aufnahme ohne sie geöffnet, öffne in der Werkzeugleiste der Zeitleiste **Auto-enhance** und wähle **Automatic zooms**. Setzt der Durchlauf nichts, sagt OpenScreen dir das. Die üblichen Ursachen sind eine Aufnahme ohne aufgezeichnete Klicks, Klicks nur in ihren ersten oder letzten Sekunden oder vorhandene Zooms, die sie schon abdecken oder zu nah an ihnen liegen.
 
-Prüfe die Zooms anschließend. Klicke auf einen Zoom, um seine Stufe (von 1.25× bis 5×), seinen Fokusmodus (Auto folgt dem Cursor, Manual hält einen festen Punkt) und eine optionale 3D-Kamera einzustellen. Mit `Z` fügst du einen Zoom von Hand hinzu, mit `Ctrl/Cmd+D` löschst du einen, den du nicht willst.
+Prüfe die Zooms anschließend. Klicke auf einen Zoom, um seine Stufe (eine Voreinstellung von 1.5× bis 3.5× oder jede eingetippte Stufe bis 5×), seinen Fokusmodus (Auto folgt dem Cursor, Manual hält einen festen Punkt) und eine optionale 3D-Kamera einzustellen. Mit `Z` fügst du einen Zoom von Hand hinzu, mit `Ctrl/Cmd+D` löschst du einen, den du nicht willst.
 
 Mehr dazu, wie die Zooms gesetzt werden: [Auto-zoom](/features/auto-zoom/).
 
@@ -75,7 +75,7 @@ Mehr dazu, wie die Zooms gesetzt werden: [Auto-zoom](/features/auto-zoom/).
 
 **Beschleunige, was du nicht schneiden kannst**, etwa Ladezeiten oder Tipparbeit. Drücke `S`, um einen Geschwindigkeitsbereich hinzuzufügen, wähle eine Vorgabe (0.5×, 1×, 1.5×, 2× oder 4×) oder gib einen beliebigen Wert von 0.25× bis 16× ein. Der Ton wird passend zeitgestreckt.
 
-**Mehrere Takes zusammenfügen.** Wechsle zu **Media**, nutze **Import media**, falls ein Take noch nicht aufgeführt ist, und zieh seine Karte dann in die Clipzeile. Legst du die Karte auf einem vorhandenen Clip ab, bietet OpenScreen **Add before**, **Add after** oder **Split here and insert** an. Siehe [Mediathek](../media-library.md).
+**Mehrere Takes zusammenfügen.** Wechsle zu **Media**, nutze **Import media**, falls ein Take noch nicht aufgeführt ist, und zieh seine Karte dann in die Clipzeile. Sie landet am Ende der Zeitleiste, und du ziehst sie an ihren Platz. Siehe [Mediathek](../media-library.md).
 
 Wenn du deinen eigenen LLM-Anbieter verbunden hast, übergibt **Auto-enhance → Smart cuts** das Schneiden dem KI-Agenten. Das ist optional und bleibt aus, bis du einen Schlüssel hinzufügst ([KI-Bearbeitung](../ai-editing.md)). Rückgängig machen reicht 50 Schritte zurück, Änderungen des Agenten eingeschlossen.
 
@@ -98,7 +98,7 @@ Klicke im Tab **Transcript** auf **Captions** und schalte **Show captions** ein.
 
 Whisper erkennt die gesprochene Sprache, oder du legst mit **Regenerate as** auf der Arbeitsfläche **Media** eine der 100 Sprachen fest. Um in einer anderen Sprache zu veröffentlichen, nutzt du **Translate** für eine von 15 Zielsprachen und wählst diese Sprache vor dem Export unter **Display** aus. Die Übersetzung läuft über deinen eigenen LLM-Anbieter und braucht deshalb einen Schlüssel.
 
-Untertitel werden ins Video eingebrannt. OpenScreen schreibt keine `.srt`- oder `.vtt`-Datei, ein Player kann sie also nicht ausschalten. Details: [Untertitel & Transkript](../captions.md) und [wie die Untertitelfunktion arbeitet](/features/captions/).
+Untertitel werden ins Video eingebrannt. Editor und CLI schreiben keine `.srt`- oder `.vtt`-Datei, ein Player kann sie also nicht ausschalten. Ein Agent kann eine mit `exportCaptions` schreiben. Details: [Untertitel & Transkript](../captions.md) und [wie die Untertitelfunktion arbeitet](/features/captions/).
 
 ## 8. Exportieren {#8-export}
 
@@ -106,8 +106,8 @@ Untertitel werden ins Video eingebrannt. OpenScreen schreibt keine `.srt`- oder 
 
 **Exportieren.** Klicke in der oberen Leiste auf **Export**:
 
-- **MP4**: 720p, 1080p oder Source; 24, 30 oder 60 fps; H.264. Die Videobitrate lässt sich nicht einstellen und liegt bei 1080p bei etwa 8 Mbit/s.
-- **GIF**: 15, 20, 25 oder 30 fps; Größe Medium, Large oder Original; Schleife an oder aus. GIFs nutzen 256 Farben ohne Dithering und eignen sich deshalb für kurze Clips von Oberflächen im Flat Design.
+- **MP4**: 720p, 1080p oder Source; 24, 30 oder 60 fps; H.264. Die Videobitrate lässt sich nicht einstellen: etwa 18,7 Mbit/s bei 1080p60, die Hälfte bei 30 fps.
+- **GIF**: 15, 20, 25 oder 30 fps; Größe Small, Medium, Large oder Original; Schleife an oder aus. GIFs nutzen 256 Farben mit Dithering und eignen sich deshalb für kurze Clips von Oberflächen im Flat Design.
 
 Es gibt kein Wasserzeichen. Für ein anderes Format änderst du die Einstellung und exportierst erneut.
 
@@ -121,12 +121,12 @@ OpenScreen hostet dein Video nicht, erstellt keine Freigabelinks und zählt kein
 
 - **Du willst einen gehosteten Link mit Zuschauerstatistiken oder Kommentaren.** Dafür passt ein Rekorder mit Hosting besser. Loom zum Beispiel teilt jede Aufnahme als Link auf loom.com, und seine Preisseite nennt Zuschauer-Insights und Videokommentare in jedem Tarif (Stand September 2026). Unter [OpenScreen als Loom-Alternative](/alternatives/loom/) steht der engere Fall, in dem OpenScreen doch passt.
 - **Du willst eine interaktive Demo**, durch die sich die Zuschauer klicken. OpenScreen exportiert nur Video und GIF.
-- **Dein Videoplayer braucht eine separate Untertiteldatei.** OpenScreen brennt Untertitel nur ein.
+- **Dein Videoplayer braucht eine separate Untertiteldatei aus dem Editor oder der CLI.** Beide brennen Untertitel nur ein; ein Agent kann eine mit `exportCaptions` schreiben.
 - **Du nimmst auf einem Smartphone oder Tablet auf.** OpenScreen ist eine Desktop-App für Windows, macOS ab Version 13 und Linux.
 
 ## Quellen {#sources}
 
-- OpenScreen: der [Quellcode zum Release v1.11.0](https://github.com/getopenscreen/openscreen/tree/v1.11.0).
+- OpenScreen: der [Quellcode zum Release v2.1.0](https://github.com/getopenscreen/openscreen/tree/v2.1.0).
 - Loom: [loom.com](https://www.loom.com) und [loom.com/pricing](https://www.loom.com/pricing), geprüft im September 2026.
 
 Loom ist eine Marke ihres Inhabers. OpenScreen steht in keiner Verbindung zu Loom.

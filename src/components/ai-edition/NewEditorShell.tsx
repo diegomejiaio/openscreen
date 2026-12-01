@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { EditorProjectData } from "@/components/video-editor/projectPersistence";
 import { toFileUrl } from "@/components/video-editor/projectPersistence";
 import { useEditorDialogActions } from "@/contexts/EditorDialogsContext";
 import { useScopedT } from "@/contexts/I18nContext";
@@ -10,10 +9,6 @@ import {
 	computeAudioRowCount,
 } from "@/lib/ai-edition/document/audioTracks";
 import { createId } from "@/lib/ai-edition/document/ids";
-import {
-	migrateProjectDataToAxcutDocument,
-	migrateRawDocumentToCurrent,
-} from "@/lib/ai-edition/document/migrate";
 import {
 	documentAfterProbedDuration,
 	PLACEHOLDER_DURATION_SEC,
@@ -25,12 +20,13 @@ import {
 	setDocumentWordText,
 } from "@/lib/ai-edition/document/transcript";
 import { isModalOpen } from "@/lib/ai-edition/modalGuard";
-import {
-	type AxcutAudioTrack,
-	type AxcutClip,
-	type AxcutDocument,
-	documentSchema,
+import type {
+	AxcutAudioTrack,
+	AxcutClip,
+	AxcutDocument,
+	AxcutShaderEffectRange,
 } from "@/lib/ai-edition/schema";
+import { withPastedShaderEffect } from "@/lib/ai-edition/shaderEffects";
 import { useMcpDocumentHost } from "@/lib/ai-edition/store/mcpDocumentHost";
 import { saveWithDeadline, useProjectStore } from "@/lib/ai-edition/store/projectStore";
 import {
@@ -47,18 +43,24 @@ import { useTimeline } from "@/lib/ai-edition/store/useTimeline";
 import { isGeneratedAssetId } from "@/lib/ai-edition/timeline/clip-parts";
 import { mergeCloseCuts } from "@/lib/ai-edition/timeline/cut-breath";
 import { newRegionDurationSec } from "@/lib/ai-edition/timeline/newRegionDuration";
+import { REGION_ROW_STEP_PX } from "@/lib/ai-edition/timeline/regionTracks";
 import {
 	dropTrimPillsByIds,
 	trimAppliesToClip,
 	ventilateTimelineSpanToTrims,
 } from "@/lib/ai-edition/timeline/trim-mapping";
+import {
+	locateVirtualPosition,
+	totalVirtualDuration,
+} from "@/lib/ai-edition/timeline/virtual-preview";
 import { firstTimelineBusyView } from "@/lib/ai-edition/transcription/status";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { nativeBridgeClient } from "@/native";
-import type { AiEditionProjectSummary } from "@/native/contracts";
+import type { AiEditionProjectSummary, AiEditionRecordingsDisposal } from "@/native/contracts";
 import { resolveVisibleClips } from "@/native/sceneDescription";
 import { useNativePlaybackSync } from "@/native/useNativePlaybackSync";
 import { ExportDialog } from "./ExportDialog";
+import { importProjectFile } from "./importProjectFile";
 import { insertionsEnabled } from "./insertionsEnabled";
 import { ChatStripPanel } from "./LeftPanel";
 import {
@@ -83,6 +85,7 @@ interface SeekTarget {
 	timeSec: number;
 	isSource?: boolean;
 	requestId: number;
+	preservePlayback?: boolean;
 }
 
 /**
@@ -108,21 +111,31 @@ const NO_AUDIO_TRACKS: AxcutAudioTrack[] = [];
 function NativePlaybackSync({
 	visibleClips,
 	clips,
+	playUneditedTimeline,
 }: {
 	visibleClips: AxcutClip[];
 	clips: AxcutClip[];
+	playUneditedTimeline: boolean;
 }) {
 	const playing = useProjectStore((s) => s.playing);
 	const currentTimeSec = useProjectStore((s) => s.currentTimeSec);
-	// visibleClips = trim-compressed native stream; `clips` = RAW layout currentTimeSec
-	// is measured against. resolveNativePosition needs both (see timelineMap).
-	useNativePlaybackSync(playing, currentTimeSec, visibleClips, clips);
+	// The native stream follows the edited timeline except while a voiceover records.
+	// `currentTimeSec` always stays on the raw ruler, including during playback.
+	useNativePlaybackSync(
+		playing,
+		currentTimeSec,
+		playUneditedTimeline ? clips : visibleClips,
+		clips,
+	);
 	return null;
 }
 
 export const DEFAULT_TIMELINE_HEIGHT_PX = 392;
 export const MIN_TIMELINE_HEIGHT_PX = 160;
 export const MAX_TIMELINE_HEIGHT_PX = 560;
+/** The Effects lane's height (`.tlLane`: 24px and a 5px margin), added while the project has an
+ *  effect: the lane only shows then (`V4Timeline`). */
+export const EFFECT_LANE_EXPANSION_PX = 29;
 
 /**
  * What one `loadedmetadata` event does, from the front of the write queue.
@@ -210,6 +223,11 @@ export function NewEditorShell() {
 
 	const [seekTarget, setSeekTarget] = useState<SeekTarget | null>(null);
 	const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+	const voiceoverPausedRef = useRef(false);
+	const voiceoverSeekEpochRef = useRef(0);
+	const voiceoverActiveRef = useRef(false);
+	const voiceoverSessionRef = useRef(0);
+	const cancelPendingPlaybackRef = useRef<(() => void) | null>(null);
 	// v4 shell: three modes (Media / Edit / Rec), a collapsible agent (chat)
 	// column, and a floating facet inspector over the stage.
 	const [mode, setMode] = useState<EditorMode>("edit");
@@ -252,10 +270,16 @@ export function NewEditorShell() {
 		() => computeAudioRowCount(document?.audioTracks ?? []),
 		[document?.audioTracks],
 	);
+	const hasEffects = (document?.shaderEffectRanges?.length ?? 0) > 0;
 	const extraAudioHeightPx = Math.max(0, audioRowCount - 1) * AUDIO_ROW_EXPANSION_PX;
+	// The rendered annotation layout reports its live row count, including a drag preview.
+	const [annotationRowCount, setAnnotationRowCount] = useState(1);
+	const extraAnnotationHeightPx = (annotationRowCount - 1) * REGION_ROW_STEP_PX;
+	const extraLaneHeightPx =
+		extraAudioHeightPx + extraAnnotationHeightPx + (hasEffects ? EFFECT_LANE_EXPANSION_PX : 0);
 	const timelineHeightPx = Math.min(
 		MAX_TIMELINE_HEIGHT_PX,
-		Math.max(MIN_TIMELINE_HEIGHT_PX, timelineBaseHeightPx + extraAudioHeightPx),
+		Math.max(MIN_TIMELINE_HEIGHT_PX, timelineBaseHeightPx + extraLaneHeightPx),
 	);
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [facet, setFacet] = useState<Facet>("effects");
@@ -271,6 +295,7 @@ export function NewEditorShell() {
 		action: "close" | "new" | "open" | "record";
 		resolve: (choice: UnsavedChoice) => void;
 	} | null>(null);
+	const unsavedPromptRef = useRef<typeof unsavedPrompt>(null);
 	const { shortcuts, isMac, openConfig: openShortcutsConfig } = useShortcuts();
 	// The actions half of the dialog context, not the section: this component only ever *opens*
 	// one, and subscribing it to the open state would re-render the whole editor — timeline,
@@ -342,12 +367,37 @@ export function NewEditorShell() {
 
 	const promptUnsaved = useCallback(
 		(action: "close" | "new" | "open" | "record"): Promise<UnsavedChoice> => {
-			if (!dirty) return Promise.resolve("discard");
+			// A native close can supersede an Open/New prompt, including its pending Save.
+			// Settle that request before replacing the only dialog/resolver slot.
+			unsavedPromptRef.current?.resolve("cancel");
+			unsavedPromptRef.current = null;
+			if (!useProjectStore.getState().dirty) {
+				setUnsavedPrompt(null);
+				return Promise.resolve("discard");
+			}
 			return new Promise<UnsavedChoice>((resolve) => {
-				setUnsavedPrompt({ action, resolve });
+				const prompt = { action, resolve };
+				unsavedPromptRef.current = prompt;
+				setUnsavedPrompt(prompt);
 			});
 		},
-		[dirty],
+		[],
+	);
+	const projectRequestPendingRef = useRef(false);
+	const requestProjectDialog = useCallback(
+		async (action: "new" | "open") => {
+			if (projectRequestPendingRef.current || isModalOpen()) return;
+			projectRequestPendingRef.current = true;
+			try {
+				if ((await promptUnsaved(action)) === "cancel") return;
+				// The prompt's Save action already waits for persistence and cancels on failure.
+				if (action === "new") setNewProjectOpen(true);
+				else setOpenProjectOpen(true);
+			} finally {
+				projectRequestPendingRef.current = false;
+			}
+		},
+		[promptUnsaved],
 	);
 
 	const primaryAssetPath =
@@ -521,12 +571,23 @@ export function NewEditorShell() {
 		[setSourceDuration, enqueueTimelineWrite],
 	);
 
+	const canSeek = useCallback(() => !voiceoverPausedRef.current, []);
+	/** Seek the preview unless a paused take owns its current picture. */
 	const handleSeek = useCallback(
-		(timeSec: number) => {
+		(timeSec: number, preservePlayback?: boolean) => {
+			// A paused take must resume against the same picture, not a scrubbed-to position.
+			if (!canSeek()) return;
 			setCurrentTime(timeSec);
-			setSeekTarget({ timeSec, isSource: false, requestId: ++seekSeqRef.current });
+			setSeekTarget({
+				timeSec,
+				isSource: false,
+				requestId: ++seekSeqRef.current,
+				// The preview owns queued playback while another source loads. Its new
+				// video is initially paused, so the store is not the scrub's intent.
+				preservePlayback,
+			});
 		},
-		[setCurrentTime],
+		[setCurrentTime, canSeek],
 	);
 
 	const handleTimeChange = useCallback(
@@ -588,8 +649,8 @@ export function NewEditorShell() {
 	useEffect(() => {
 		const el = videoElement;
 		if (!el) return;
-		const onPlay = () => setPlaying(true);
-		const onPause = () => setPlaying(false);
+		const onPlay = () => setPlaying(!el.paused);
+		const onPause = () => setPlaying(!el.paused);
 		// BUG corrigé : ce listener écoutait le même événement DOM natif 'ended' que le
 		// onEnded interne de VirtualPreview.tsx, sans la moindre logique multi-clip — il
 		// mettait TOUJOURS `playing` à false, y compris quand VirtualPreview venait
@@ -600,9 +661,12 @@ export function NewEditorShell() {
 		// suivant ?" que VirtualPreview — seul point de
 		// vérité pour "y a-t-il encore de la timeline à jouer".
 		const onEnded = () => {
+			if (!el.paused) return;
 			const playhead = useProjectStore.getState().currentTimeSec;
+			const duration = totalVirtualDuration(clipsForEndedRef.current);
+			const isAtEnd = duration > 0 && playhead >= duration - 0.1;
 			const hasNextClip = clipsForEndedRef.current.some((c) => c.timelineStartSec > playhead + 0.1);
-			if (!hasNextClip) setPlaying(false);
+			if (isAtEnd && !hasNextClip) setPlaying(false);
 		};
 		el.addEventListener("play", onPlay);
 		el.addEventListener("pause", onPause);
@@ -617,9 +681,33 @@ export function NewEditorShell() {
 		// here doesn't cause this effect to re-subscribe on every playhead tick.
 	}, [videoElement, setPlaying]);
 
+	/** Toggle ordinary playback; paused takes resume through the recording bar. */
 	const togglePlay = useCallback(() => {
+		// Resume the microphone and picture together from the voiceover bar.
+		if (voiceoverPausedRef.current) return;
 		if (!videoElement) return;
 		if (videoElement.paused) {
+			const playhead = useProjectStore.getState().currentTimeSec;
+			const duration = totalVirtualDuration(clipsForEndedRef.current);
+			const endPos = locateVirtualPosition(clipsForEndedRef.current, duration);
+			const currentPos = locateVirtualPosition(clipsForEndedRef.current, playhead);
+			const hasNextClip = clipsForEndedRef.current.some((c) => c.timelineStartSec > playhead + 0.1);
+			const isAtEnd =
+				duration > 0 &&
+				playhead >= duration - 0.05 &&
+				!hasNextClip &&
+				currentPos?.clip.id === endPos?.clip.id;
+			if (isAtEnd) {
+				handleSeek(0, true);
+				const startPos = locateVirtualPosition(clipsForEndedRef.current, 0);
+				if (startPos && startPos.clip.assetId === endPos?.clip.assetId) {
+					try {
+						videoElement.currentTime = startPos.sourceTimeSec;
+					} catch {
+						// media metadata not ready yet
+					}
+				}
+			}
 			// Same catch as VirtualPreview's: `play()` rejects on the autoplay policy
 			// or when a new load interrupts it, and the store's `playing` flag is
 			// driven by the element's own play/pause listeners above — so a rejection
@@ -630,7 +718,7 @@ export function NewEditorShell() {
 		} else {
 			videoElement.pause();
 		}
-	}, [videoElement]);
+	}, [videoElement, handleSeek]);
 
 	// "Transcribe now" from the transcript pane. The run itself belongs to the
 	// transcription store (it owns the queue, the toasts and the failure
@@ -650,24 +738,9 @@ export function NewEditorShell() {
 		try {
 			const result = await window.electronAPI?.loadProjectFile();
 			if (!result?.success || !result.project) return;
-			const raw = result.project as unknown;
-			// A current project file already carries its own `schemaVersion` (v3/v4
-			// AxcutDocument); an older legacy export is EditorProjectData and must be
-			// migrated. Discriminate on the version field so a current document is
-			// never fed to the legacy migrator (which reads `.media`/`.editor` and
-			// would yield an empty doc).
-			const isAxcutDocument =
-				typeof raw === "object" && raw !== null && "schemaVersion" in raw && "timeline" in raw;
-			const doc = isAxcutDocument
-				? documentSchema.parse(migrateRawDocumentToCurrent(raw)) // disk-load: upgrade v3/v4 → v5, then validate
-				: migrateProjectDataToAxcutDocument(raw as EditorProjectData);
-			const saved = await nativeBridgeClient.aiEdition.save(doc);
-			if (saved.success && saved.document) {
-				await loadProject(doc.project.id);
-				toast.success(isAxcutDocument ? "Project opened" : "Legacy project migrated and loaded");
-			} else {
-				toast.error(saved.error ?? "Failed to open project");
-			}
+			const { projectId, legacy } = await importProjectFile(result.project, result.storedProjectId);
+			await loadProject(projectId);
+			toast.success(legacy ? "Legacy project migrated and loaded" : "Project opened");
 		} catch (err) {
 			toast.error("Could not load project", {
 				description: err instanceof Error ? err.message : String(err),
@@ -858,26 +931,30 @@ export function NewEditorShell() {
 		[createProject],
 	);
 
-	// The only way to get rid of a project short of deleting its file by hand.
-	// Media is left alone on purpose: a recording can back several projects, and
-	// the dialog says so before it asks.
-	const handleDeleteProject = useCallback(async (id: string) => {
-		try {
-			const result = await nativeBridgeClient.aiEdition.delete(id);
-			if (!result.success) throw new Error(result.error ?? "Failed to delete project");
-			setProjectSummaries((prev) => prev.filter((p) => p.id !== id));
-			// Deleting the project that is open leaves the editor pointing at a file
-			// that no longer exists — any save from there would recreate it.
-			if (useProjectStore.getState().projectId === id) {
-				useProjectStore.getState().clear();
+	// Recordings are kept unless the user opts in, and even then only the ones no other
+	// project uses (`electron/ai-edition/project-recordings.ts`).
+	const handleDeleteProject = useCallback(
+		async (id: string, recordings: AiEditionRecordingsDisposal) => {
+			try {
+				const result = await nativeBridgeClient.aiEdition.delete(id, recordings);
+				if (!result.success && result.trashFailed) return { trashFailed: true };
+				if (!result.success) throw new Error(result.error ?? "Failed to delete project");
+				setProjectSummaries((prev) => prev.filter((p) => p.id !== id));
+				// Deleting the project that is open leaves the editor pointing at a file
+				// that no longer exists — any save from there would recreate it.
+				if (useProjectStore.getState().projectId === id) {
+					useProjectStore.getState().clear();
+				}
+				toast.success("Project deleted");
+			} catch (err) {
+				toast.error("Could not delete project", {
+					description: err instanceof Error ? err.message : String(err),
+				});
 			}
-			toast.success("Project deleted");
-		} catch (err) {
-			toast.error("Could not delete project", {
-				description: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}, []);
+			return undefined;
+		},
+		[],
+	);
 
 	const handleSave = useCallback(async () => {
 		const doc = useProjectStore.getState().document;
@@ -900,8 +977,8 @@ export function NewEditorShell() {
 		const api = window.electronAPI;
 		if (!api) return;
 		const unsubscribers = [
-			api.onMenuNewProject?.(() => setNewProjectOpen(true)),
-			api.onMenuLoadProject?.(() => setOpenProjectOpen(true)),
+			api.onMenuNewProject?.(() => void requestProjectDialog("new")),
+			api.onMenuLoadProject?.(() => void requestProjectDialog("open")),
 			api.onMenuSaveProject?.(() => void handleSave()),
 			api.onMenuSaveProjectAs?.(() => void handleSave()),
 			api.onMenuUndo?.(runUndo),
@@ -910,7 +987,7 @@ export function NewEditorShell() {
 		return () => {
 			for (const unsub of unsubscribers) unsub?.();
 		};
-	}, [handleSave, runUndo, runRedo]);
+	}, [handleSave, runUndo, runRedo, requestProjectDialog]);
 
 	const handleRenameProject = useCallback(
 		async (title: string) => {
@@ -925,7 +1002,12 @@ export function NewEditorShell() {
 	const handleConfirmUnsaved = useCallback(
 		(choice: UnsavedChoice) => {
 			if (!unsavedPrompt) return;
+			const prompt = unsavedPrompt;
 			const { action, resolve } = unsavedPrompt;
+			const settle = (result: UnsavedChoice) => {
+				if (unsavedPromptRef.current === prompt) unsavedPromptRef.current = null;
+				resolve(result);
+			};
 			setUnsavedPrompt(null);
 			// ponytail: resolve the action when the user picks save / discard.
 			// The "continue with action" path is handled below in handleNewRecording /
@@ -933,7 +1015,7 @@ export function NewEditorShell() {
 			// (or cancelled).
 			void (async () => {
 				if (choice === "cancel") {
-					resolve("cancel");
+					settle("cancel");
 					return;
 				}
 				if (choice === "save") {
@@ -941,17 +1023,18 @@ export function NewEditorShell() {
 					// A failed save cancels the action that prompted this dialog. The store has
 					// already said why -- which is what the bare `catch {}` here used to swallow,
 					// leaving the window refusing to close with nothing on screen explaining it.
-					if (doc && !(await saveDocument(doc, { history: true }))) {
-						resolve("cancel");
+					if (doc && !(await saveDocument(doc, { history: true, protectLiveEdits: true }))) {
+						settle("cancel");
 						return;
 					}
 				}
+				if (unsavedPromptRef.current !== prompt) return;
 				if (action === "record") {
 					void window.electronAPI?.startNewRecording?.().catch((err) => {
 						console.warn("[editor] failed to start a new recording:", err);
 					});
 				}
-				resolve(choice);
+				settle(choice);
 			})();
 		},
 		[saveDocument, unsavedPrompt],
@@ -1020,23 +1103,70 @@ export function NewEditorShell() {
 	// where it is passed to the preview.
 	const [voiceoverRecording, setVoiceoverRecording] = useState(false);
 
-	const handleVoiceoverRecordingStart = useCallback(() => {
+	/** Anchor a new take at the playhead and start preview playback at normal speed. */
+	const handleVoiceoverRecordingStart = useCallback(async () => {
+		voiceoverSessionRef.current++;
+		voiceoverActiveRef.current = true;
+		voiceoverPausedRef.current = false;
 		// Re-capture: the user may have scrubbed between opening the dialog and
 		// hitting Record, and playback starts from wherever the playhead is now.
-		voiceoverStartSecRef.current = useProjectStore.getState().currentTimeSec;
+		const doc = useProjectStore.getState().document;
+		const playhead = useProjectStore.getState().currentTimeSec;
+		voiceoverStartSecRef.current = playhead;
+		if (doc) {
+			const total = doc.timeline.clips.reduce((max, c) => Math.max(max, c.timelineEndSec), 0);
+			setVoiceoverFlow({ maxDurationSec: Math.max(0.5, total - playhead) });
+		}
 		setVoiceoverRecording(true);
-		if (videoElement?.paused) void videoElement.play().catch(() => undefined);
+		if (!videoElement) throw new Error("The preview is not ready.");
+		videoElement.playbackRate = 1;
+		if (videoElement.paused) await videoElement.play();
 	}, [videoElement]);
 
+	/** End the take, invalidate pending playback and restore timeline audio. */
 	const handleVoiceoverRecordingStop = useCallback(() => {
+		voiceoverSessionRef.current++;
+		voiceoverActiveRef.current = false;
+		voiceoverPausedRef.current = false;
 		setVoiceoverRecording(false);
+		cancelPendingPlaybackRef.current?.();
 		videoElement?.pause();
 	}, [videoElement]);
 
+	/** Freeze the picture and invalidate queued scrubs without ending the take. */
+	const handleVoiceoverRecordingPause = useCallback(() => {
+		voiceoverPausedRef.current = true;
+		voiceoverSeekEpochRef.current++;
+		cancelPendingPlaybackRef.current?.();
+		videoElement?.pause();
+		// Keep voiceoverRecording true: the take still owns the unedited clock and mute.
+	}, [videoElement]);
+
+	/** Resume the picture before the microphone, unless Stop superseded this request. */
+	const handleVoiceoverRecordingResume = useCallback(async () => {
+		if (!voiceoverActiveRef.current) return;
+		if (!videoElement) throw new Error("The preview is not ready.");
+		const doc = useProjectStore.getState().document;
+		const end =
+			doc?.timeline.clips.reduce((max, clip) => Math.max(max, clip.timelineEndSec), 0) ?? 0;
+		if (end > 0 && useProjectStore.getState().currentTimeSec >= end - 0.001) return false;
+		const session = voiceoverSessionRef.current;
+		await videoElement.play();
+		if (session !== voiceoverSessionRef.current) {
+			// A pending play() must not restart the picture after Stop/Cancel.
+			if (!voiceoverActiveRef.current) videoElement.pause();
+			return;
+		}
+		voiceoverPausedRef.current = false;
+		return true;
+	}, [videoElement]);
+
+	/** Place saved audio at the original take anchor using active recording duration. */
 	const handleVoiceoverReady = useCallback(
 		async (assetId: string, durationSec: number) => {
 			setVoiceoverFlow(null);
-			await tl.addAudioTrack(assetId, voiceoverStartSecRef.current, {
+			const startSec = voiceoverStartSecRef.current;
+			await tl.addAudioTrack(assetId, startSec, {
 				kind: "voiceover",
 				durationSec,
 				spanSec: durationSec,
@@ -1051,6 +1181,20 @@ export function NewEditorShell() {
 		const { pasteClipboard } = await import("@/lib/ai-edition/store/regionClipboard");
 		const snapshot = pasteClipboard();
 		if (!snapshot) return;
+		if (snapshot.kind === "cameraFullscreen") {
+			const { applyLayoutSpan } = await import("@/lib/ai-edition/document/layout");
+			const time = useProjectStore.getState().currentTimeSec;
+			const duration = (Number(snapshot.region.endMs) - Number(snapshot.region.startMs)) / 1000;
+			await saveDocument(applyLayoutSpan(doc, time, time + duration, "camera-only"), {
+				history: true,
+			});
+			return;
+		}
+		if (snapshot.kind === "layout") {
+			const { isLayoutPreset } = await import("@/lib/layoutTypes");
+			if (isLayoutPreset(snapshot.region.preset)) await tl.addLayoutChange(snapshot.region.preset);
+			return;
+		}
 
 		// A copied trim is just a length: recreate one of that length at the
 		// playhead, through the same call the toolbar's cut button uses (which
@@ -1082,7 +1226,12 @@ export function NewEditorShell() {
 		// Land it at the playhead, keeping the copied length.
 		const timeMs = Math.round(useProjectStore.getState().currentTimeSec * 1000);
 		const src = snapshot.region as { startMs: number; endMs: number };
-		const prefix = snapshot.kind === "annotation" ? "ann" : snapshot.kind;
+		const prefix =
+			snapshot.kind === "annotation"
+				? "ann"
+				: snapshot.kind === "shaderEffect"
+					? "fxr"
+					: snapshot.kind;
 
 		// Audio re-ventilates through its own anchorer, which advances each
 		// fragment's source offset — the generic one would copy the offset into
@@ -1136,9 +1285,21 @@ export function NewEditorShell() {
 				},
 				{ history: true },
 			);
+		} else if (snapshot.kind === "shaderEffect") {
+			// With its definition; refused onto another effect, as the agent's would be.
+			const next = withPastedShaderEffect(
+				doc,
+				snapshot.definition,
+				anchored as AxcutShaderEffectRange[],
+				() => createId("fx"),
+			);
+			if (!next) {
+				toast.error(te("regionClipboard.pasteEffectOverlap"));
+				return;
+			}
+			await saveDocument(next, { history: true });
 		} else {
-			// speed and cameraFullscreen are both plain spans on legacyEditor.
-			const key = snapshot.kind === "speed" ? "speedRegions" : "cameraFullscreenRegions";
+			const key = "speedRegions";
 			const legacy = (doc.legacyEditor as Record<string, unknown>) ?? {};
 			const prev = (legacy[key] as unknown[]) ?? [];
 			await saveDocument(
@@ -1163,6 +1324,14 @@ export function NewEditorShell() {
 		const sel = tl.selection;
 		if (!sel) return;
 		const { copyRegion } = await import("@/lib/ai-edition/store/regionClipboard");
+		if (sel.kind === "layout") {
+			const run = tl.layoutSegments.find((r) => r.ids.includes(sel.id));
+			if (run) {
+				copyRegion({ kind: "layout", region: { preset: run.member.preset } });
+				setCopiedClipId(null);
+			}
+			return;
+		}
 
 		// A trim is stored in SOURCE time against a clip anchor, so there is no
 		// row to clone — but there is nothing to clone either: what the user means
@@ -1197,6 +1366,23 @@ export function NewEditorShell() {
 			return;
 		}
 
+		// The pill on screen, not the fragment clicked: a region cut by a clip boundary is several.
+		const { wholePillOf } = await import("@/lib/ai-edition/timeline/timelineMap");
+
+		// An effect region goes with its definition (`RegionSnapshot`).
+		if (sel.kind === "shaderEffect") {
+			const region = wholePillOf(tl.shaderEffectRanges, sel.id);
+			const definition = region && tl.shaderEffects.find((e) => e.id === region.effectId);
+			if (!region || !definition) return;
+			copyRegion({
+				kind: "shaderEffect",
+				region: region as unknown as Record<string, unknown>,
+				definition,
+			});
+			setCopiedClipId(null);
+			toast.success("Region copied");
+			return;
+		}
 		const source =
 			sel.kind === "zoom"
 				? tl.zoomRegions
@@ -1205,7 +1391,11 @@ export function NewEditorShell() {
 					: sel.kind === "speed"
 						? tl.speedRegions
 						: tl.cameraFullscreenRegions;
-		const region = (source as Array<{ id: string }>).find((r) => r.id === sel.id);
+		const region = wholePillOf(
+			source as Array<{ id: string; startMs: number; endMs: number }>,
+			sel.id,
+			{ annotations: sel.kind === "annotation" },
+		);
 		if (!region) return;
 		copyRegion({ kind: sel.kind, region: region as unknown as Record<string, unknown> });
 		// One clipboard wins at a time: a copied pill retires the copied clip.
@@ -1232,30 +1422,12 @@ export function NewEditorShell() {
 			}
 			if (ctrl && e.key === "n") {
 				e.preventDefault();
-				void (async () => {
-					const choice = await promptUnsaved("new");
-					if (choice === "cancel") return;
-					if (choice === "save") {
-						const doc = useProjectStore.getState().document;
-						// Stay put if the save did not land -- the store has already said why.
-						if (doc && !(await saveDocument(doc, { history: true }))) return;
-					}
-					setNewProjectOpen(true);
-				})();
+				void requestProjectDialog("new");
 				return;
 			}
 			if (ctrl && e.key === "o") {
 				e.preventDefault();
-				void (async () => {
-					const choice = await promptUnsaved("open");
-					if (choice === "cancel") return;
-					if (choice === "save") {
-						const doc = useProjectStore.getState().document;
-						// Stay put if the save did not land -- the store has already said why.
-						if (doc && !(await saveDocument(doc, { history: true }))) return;
-					}
-					setOpenProjectOpen(true);
-				})();
+				void requestProjectDialog("open");
 				return;
 			}
 			if (!hasProject && e.key !== "?") return;
@@ -1386,7 +1558,7 @@ export function NewEditorShell() {
 			}
 			if (matchesShortcut(e, shortcuts.addCameraFullscreen, isMac)) {
 				e.preventDefault();
-				void tl.addCameraFullscreen(newRegionDurationSec());
+				window.dispatchEvent(new Event("openscreen:change-layout"));
 				return;
 			}
 
@@ -1425,14 +1597,14 @@ export function NewEditorShell() {
 		handleSave,
 		pasteRegion,
 		tl,
-		promptUnsaved,
-		saveDocument,
+		requestProjectDialog,
 		copiedClipId,
 		openShortcutsConfig,
 		shortcuts,
 		isMac,
 		togglePlay,
 		handleSeek,
+		openVoiceoverFlow,
 	]);
 
 	const showTimeline = mode !== "rec";
@@ -1471,15 +1643,20 @@ export function NewEditorShell() {
 			e.preventDefault();
 			const startY = e.clientY;
 			const startBase = timelineBaseHeightPx;
+			const startRendered = timelineHeightPx;
 			let latestBase = startBase;
 			const move = (ev: PointerEvent) => {
 				// Dragging the handle up (negative clientY delta) enlarges the
 				// timeline, since it sits below the handle.
 				const renderedTarget = Math.min(
 					MAX_TIMELINE_HEIGHT_PX,
-					Math.max(MIN_TIMELINE_HEIGHT_PX, startBase + extraAudioHeightPx - (ev.clientY - startY)),
+					Math.max(MIN_TIMELINE_HEIGHT_PX, startRendered - (ev.clientY - startY)),
 				);
-				latestBase = Math.max(MIN_TIMELINE_HEIGHT_PX, renderedTarget - extraAudioHeightPx);
+				// Apply only the rendered-height delta, preserving the base when expansion hits the cap.
+				latestBase = Math.min(
+					MAX_TIMELINE_HEIGHT_PX,
+					Math.max(MIN_TIMELINE_HEIGHT_PX, startBase + (renderedTarget - startRendered)),
+				);
 				setTimelineBaseHeightPx(latestBase);
 			};
 			const up = () => {
@@ -1490,7 +1667,7 @@ export function NewEditorShell() {
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
 		},
-		[timelineBaseHeightPx, extraAudioHeightPx],
+		[timelineBaseHeightPx, timelineHeightPx],
 	);
 
 	const transcriptProps = {
@@ -1522,7 +1699,11 @@ export function NewEditorShell() {
 			className={v4.app}
 			style={{ gridTemplateRows: `58px 1fr ${showTimeline ? timelineRow : "0px"}` }}
 		>
-			<NativePlaybackSync visibleClips={visibleClips} clips={clips} />
+			<NativePlaybackSync
+				visibleClips={visibleClips}
+				clips={clips}
+				playUneditedTimeline={voiceoverRecording}
+			/>
 			<EditorTopBar
 				mode={mode}
 				onModeChange={setMode}
@@ -1535,8 +1716,8 @@ export function NewEditorShell() {
 				canRedo={redoStack.length > 0}
 				chatOpen={chatOpen}
 				actions={{
-					openProject: () => setOpenProjectOpen(true),
-					newProject: () => setNewProjectOpen(true),
+					openProject: () => void requestProjectDialog("open"),
+					newProject: () => void requestProjectDialog("new"),
 					save: () => void handleSave(),
 					export: handleExport,
 					openSettings: handleOpenSettings,
@@ -1617,6 +1798,7 @@ export function NewEditorShell() {
 									clips={clips}
 									zoomRegions={tl.zoomRegions}
 									speedRegions={tl.speedRegions}
+									playUneditedTimeline={voiceoverRecording}
 									cameraFullscreenRegions={tl.cameraFullscreenRegions}
 									trimRanges={tl.trimRanges}
 									selectedZoomRegionId={tl.selection?.kind === "zoom" ? tl.selection.id : null}
@@ -1640,6 +1822,7 @@ export function NewEditorShell() {
 									onSeek={handleSeek}
 									onLoadedMetadata={handleLoadedMetadata}
 									onVideoElement={setVideoElement}
+									cancelPendingPlaybackRef={cancelPendingPlaybackRef}
 									playing={playing}
 								/>
 							</div>
@@ -1689,8 +1872,11 @@ export function NewEditorShell() {
 						/>
 					) : null}
 					<V4Timeline
+						onAnnotationRowCountChange={setAnnotationRowCount}
 						tl={tl}
 						setCurrentTime={handleSeek}
+						canSeek={canSeek}
+						seekEpochRef={voiceoverSeekEpochRef}
 						variant={mode === "media" ? "media" : "edit"}
 						onDropAsset={handleDropAsset}
 						videoSources={videoSources}
@@ -1710,6 +1896,7 @@ export function NewEditorShell() {
 				activeProjectId={projectId}
 				onSelect={handleSelectProject}
 				onDelete={handleDeleteProject}
+				loadRecordings={nativeBridgeClient.aiEdition.recordings}
 				onBrowse={handleBrowseProject}
 			/>
 			<NewProjectModal
@@ -1733,7 +1920,7 @@ export function NewEditorShell() {
 						: null
 				}
 				videoSources={videoSources}
-				onApply={(sStart, sEnd, cropRegion, audio) => {
+				onApply={(sStart, sEnd, cropRegion, rotation, audio) => {
 					if (!editClipTarget) return;
 					const clipId = editClipTarget.id;
 					// One user action, one document, one save. This used to be two calls —
@@ -1743,7 +1930,7 @@ export function NewEditorShell() {
 					// shared write queue for the same reason every other timeline edit does:
 					// so it can't clobber, or be clobbered by, a save already in flight.
 					void enqueueTimelineWrite(() =>
-						tl.applyClipEdit(clipId, sStart, sEnd, cropRegion, audio),
+						tl.applyClipEdit(clipId, sStart, sEnd, cropRegion, rotation, audio),
 					);
 					setEditClipTarget(null);
 				}}
@@ -1752,6 +1939,7 @@ export function NewEditorShell() {
 				open={unsavedPrompt !== null}
 				onClose={() => {
 					unsavedPrompt?.resolve("cancel");
+					if (unsavedPromptRef.current === unsavedPrompt) unsavedPromptRef.current = null;
 					setUnsavedPrompt(null);
 				}}
 				action={unsavedPrompt?.action ?? "new"}
@@ -1764,7 +1952,7 @@ export function NewEditorShell() {
 				onClose={() => {
 					// Belt and braces: the recorder's own stop handler clears this, but a
 					// flow that ends any other way must not leave the timeline muted.
-					setVoiceoverRecording(false);
+					if (voiceoverActiveRef.current) handleVoiceoverRecordingStop();
 					setVoiceoverFlow(null);
 				}}
 				onComplete={(assetId, durationSec) => {
@@ -1772,6 +1960,8 @@ export function NewEditorShell() {
 				}}
 				onRecordingStart={handleVoiceoverRecordingStart}
 				onRecordingStop={handleVoiceoverRecordingStop}
+				onRecordingPause={handleVoiceoverRecordingPause}
+				onRecordingResume={handleVoiceoverRecordingResume}
 			/>
 		</div>
 	);

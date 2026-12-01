@@ -7,7 +7,7 @@
 		"addTrim": "Přidat oříznutí: odstraní část videa v aktuálním čase",
 		"addAnnotation": "Přidat text, šipku, obrázek nebo rozmazání v aktuálním čase",
 		"addSpeed": "Přidat změnu rychlosti v aktuálním čase",
-		"addCameraFullscreen": "Přidat Celou kameru: zobrazí kameru na celou obrazovku v aktuálním čase"
+		"addCameraFullscreen": "Změnit rozvržení zde"
 	},
 	"hints": {
 		"pressZoom": "Stiskněte {{key}} pro přidání přiblížení",
@@ -32,6 +32,15 @@
 		"emptyText": "Prázdný text",
 		"cameraFullscreen": "Celá kamera",
 		"cameraFullscreenItem": "Celá kamera {{index}}"
+	},
+	"trails": {
+		"zoomIn": "Najetí: pohled se přibližuje až do začátku přiblížení",
+		"zoomOut": "Oddálení: pohled se po konci přiblížení znovu oddaluje",
+		"zoomInCut": "Oříznutí odstraní {{seconds}} s najetí. Export v místě střihu skočí.",
+		"zoomOutCut": "Oříznutí odstraní {{seconds}} s oddálení. Export v místě střihu skočí.",
+		"zoomInJunction": "Spoj klipů odstraní {{seconds}} s najetí. Export v místě spoje skočí.",
+		"zoomOutJunction": "Spoj klipů odstraní {{seconds}} s oddálení. Export v místě spoje skočí.",
+		"pan": "Posun: pohled přejede rovnou na další přiblížení"
 	},
 	"emptyState": {
 		"noVideo": "Žádné video nenačteno",
@@ -98,10 +107,34 @@
 		"importFileHint": "Přineste hudbu nebo zvukový soubor",
 		"recording": "Nahrávání",
 		"recordingHint": "Komentujte spolu s videem, které se přehrává při nahrávání",
+		"pause": "Pozastavit",
+		"resume": "Pokračovat",
+		"paused": "Pozastaveno",
+		"pausedHint": "Nahrávání i video jsou pozastavené. Pokračujte tlačítkem Pokračovat.",
 		"stop": "Zastavit",
 		"micDenied": "Přístup k mikrofonu byl odepřen",
 		"recordingUnavailable": "Nahrávání zde není dostupné",
+		"emptyRecording": "Nebyl nahrán žádný zvuk. Zkontrolujte mikrofon v nastavení zařízení a zkuste to znovu.",
 		"saveFailed": "Nepodařilo se uložit nahrávku",
 		"importFailed": "Nepodařilo se importovat zvukový soubor"
+	},
+	"tracks": {
+		"annotation": "Vrstva anotace {{index}}",
+		"dragHint": "Tažením doleva nebo doprava posunete čas. Tažením nahoru nebo dolů změníte vrstvu; vyšší vrstvy jsou v popředí."
+	},
+	"layouts": {
+		"title": "Rozvržení",
+		"changeHere": "Změnit rozvržení zde",
+		"wholeVideo": "Celé video",
+		"sharedSettings": "Společné nastavení kamery",
+		"fromUntil": "Od {{start}} do {{end}}",
+		"noCamera": "K tomuto úseku není připojena kamera.",
+		"removeChange": "Odstranit změnu rozvržení",
+		"moveBoundary": "Přesunout změnu rozvržení",
+		"picture-in-picture": "Obraz v obraze",
+		"dual-frame": "Vedle sebe",
+		"vertical-stack": "Nahoře / dole",
+		"camera-only": "Pouze kamera",
+		"no-webcam": "Pouze obrazovka"
 	}
 }

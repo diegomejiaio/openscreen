@@ -49,6 +49,7 @@
 		"cameraCaptureUnavailable": "Không thể mở máy ảnh. Đang ghi mà không có máy ảnh.",
 		"microphoneDefaulted": "Không xác định được micrô đã chọn. Đang ghi từ đầu vào mặc định.",
 		"microphoneUnavailable": "Phiên bản macOS này không thể ghi micrô. Đang ghi mà không có micrô.",
+		"restartFailed": "Không thể bắt đầu bản ghi hình mới. Bản trước đã bị xóa.",
 		"permissionDenied": "Quyền ghi hình bị từ chối. Vui lòng cho phép ghi màn hình.",
 		"accessibilityAllowAndRetry": "Cho phép OpenScreen truy cập Trợ năng, sau đó nhấn ghi lại để bắt đầu đếm ngược.",
 		"cursorAccessibilityUnavailable": "Quyền Trợ năng đang tắt. Quá trình ghi vẫn tiếp tục nhưng hiệu ứng con trỏ có thể bị hạn chế. Hãy bật quyền này trong Cài đặt hệ thống để dùng đầy đủ hiệu ứng con trỏ.",
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Chọn một vùng để sao chép thuộc tính của nó",
 		"nothingToPaste": "Chưa sao chép thuộc tính nào",
 		"pasteAssetMissing": "Tệp của bản âm thanh này không có trong dự án",
+		"pasteEffectOverlap": "Ở đó đã có một hiệu ứng khác: mỗi lúc chỉ một hiệu ứng",
 		"kinds": {
 			"zoom": "Thu phóng",
 			"speed": "Tốc độ",
@@ -140,7 +142,10 @@
 			"noScreensFound": "Không tìm thấy màn hình",
 			"noWindowsFound": "Không tìm thấy cửa sổ",
 			"cancel": "Hủy"
-		}
+		},
+		"recordingsFolder": "Thư mục bản ghi",
+		"resetRecordingsFolder": "Đặt lại về mặc định",
+		"recordingsFolderFailed": "Không thể chuyển sang thư mục đó"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Hãy mở một dự án trước",
@@ -156,6 +161,7 @@
 		"close": "Đóng",
 		"transcriptReady": "Bản ghi lời thoại đã sẵn sàng",
 		"regenerateAs": "Tạo lại bằng",
+		"namesAndTerms": "Tên và thuật ngữ",
 		"auto": "Tự động",
 		"regenerate": "Tạo lại",
 		"regenerateTip": "Tạo lại: phiên âm lại bằng ngôn ngữ đã chọn",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Xuất thất bại.",
 		"writingFile": "Đang ghi tệp…",
 		"renderingFrames": "Đang kết xuất khung hình",
+		"renderingGif": "Đang xuất GIF",
 		"framesEta": "{{current}} / {{total}} khung hình · Còn lại {{eta}} giây",
 		"preparingEncoder": "Đang chuẩn bị bộ mã hóa…",
 		"close": "Đóng",
@@ -209,7 +216,12 @@
 		"failedToWriteFile": "Không thể ghi tệp",
 		"qualityUpscaleWarning": "Upscale",
 		"exportedVideoOf": "video đã xuất trong",
-		"nothingToExport": "Không có gì để xuất — dòng thời gian trống."
+		"nothingToExport": "Không có gì để xuất — dòng thời gian trống.",
+		"validationFailed": "Không thể xác thực video đã xuất. Tệp đích chưa bị thay thế. Hãy thử xuất lại.",
+		"noReadableFrames": "Không có khung hình video nào được xuất. Hãy kiểm tra các đoạn có chứa video đọc được trước khi xuất lại.",
+		"cameraEnded": "Không thể xuất đoạn {{clip}}: video camera kết thúc trước khi đoạn này bắt đầu. Hãy ghi lại camera hoặc xóa rãnh camera trước khi xuất.",
+		"cameraUnreadable": "Không thể xuất đoạn {{clip}}: video camera không có khung hình đọc được ở đầu đoạn. Hãy ghi lại camera hoặc xóa rãnh camera trước khi xuất.",
+		"screenUnreadable": "Không thể xuất đoạn {{clip}}: không thể đọc video màn hình ở đầu đoạn. Hãy kiểm tra bản ghi hoặc điều chỉnh đoạn trước khi xuất lại."
 	},
 	"inspector": {
 		"resetFocusPoint": "Đặt lại điểm lấy nét",
@@ -223,7 +235,19 @@
 		"cropDescription": "Đóng khung lại bản ghi — chọn tỷ lệ khung hình và phóng to vào vùng bạn muốn giữ lại.",
 		"openCrop": "Mở cắt…",
 		"deleteRegion": "Xóa vùng",
-		"freehandRendersAsBox": "Khi xuất, hình vẽ tay được che bằng khung bao của nó — che dư, không bao giờ che thiếu."
+		"freehandRendersAsBox": "Khi xuất, hình vẽ tay được che bằng khung bao của nó — che dư, không bao giờ che thiếu.",
+		"effectError": "Không biên dịch được trên máy này",
+		"effectTarget": "Áp dụng cho",
+		"effectTargetImage": "Hình ảnh",
+		"effectTargetText": "Văn bản",
+		"effectTargetBoth": "Cả hai",
+		"effectCost": "Chi phí",
+		"effectTierLight": "Nhẹ",
+		"effectTierMedium": "Trung bình",
+		"effectTierHeavy": "Nặng",
+		"effectTierVeryHeavy": "Rất nặng",
+		"effectCode": "Mã",
+		"copyEffectCode": "Sao chép mã"
 	},
 	"chat": {
 		"changeProvider": "Đổi nhà cung cấp",
@@ -268,7 +292,7 @@
 			"subtitle": "Chat chỉnh sửa video của bạn bằng cách trò chuyện với một mô hình ngôn ngữ. Hãy chọn nhà cung cấp bạn tin tưởng và kết nối khóa API để bắt đầu.",
 			"feature1": "Cắt khoảng lặng, rút ngắn nhịp nghỉ, loại bỏ từ đệm",
 			"feature2": "Thêm phụ đề, zoom vào camera, tạo tiêu đề",
-			"feature3": "Viết lại một đoạn, diễn đạt khác hoặc tách clip theo yêu cầu",
+			"feature3": "Viết lại một đoạn, diễn đạt khác hoặc sắp xếp lại clip theo yêu cầu",
 			"cta": "Thiết lập nhà cung cấp",
 			"disclaimer": "Bản chép lời video sẽ được gửi đến nhà cung cấp bạn chọn. Không có gì được chia sẻ cho đến khi bạn kết nối một nhà cung cấp."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Chuyển đổi hoặc tạo phiên",
 			"empty": "Chưa có cuộc trò chuyện nào.",
 			"msgsCount": "{{count}} tin nhắn · {{date}}"
-		}
+		},
+		"stop": "Dừng",
+		"stopping": "Đang dừng…",
+		"stopped": "Bạn đã dừng lượt này. Các chỉnh sửa đã áp dụng được giữ lại.",
+		"stopFailed": "Không thể dừng lượt của tác nhân.",
+		"usageComplete": "{{tokens}} token",
+		"usagePartial": "{{tokens}} token đã biết · chưa đầy đủ",
+		"usageUnavailable": "Không có dữ liệu sử dụng token",
+		"usageCoverage": "Đã tính {{counted}} trên {{calls}} lượt gọi mô hình",
+		"usageInput": "Đầu vào: {{tokens}}",
+		"usageOutput": "Đầu ra: {{tokens}}",
+		"usageCachedInput": "Đầu vào bộ nhớ đệm được báo cáo: {{tokens}}",
+		"usageCacheCreation": "Đầu vào tạo bộ nhớ đệm được báo cáo: {{tokens}}",
+		"usageReasoning": "Đầu ra suy luận được báo cáo: {{tokens}}",
+		"executionSteps": "Các bước thực hiện",
+		"stepStatus": {
+			"running": "Đang chạy",
+			"succeeded": "Thành công",
+			"failed": "Thất bại",
+			"stopped": "Đã dừng"
+		},
+		"stepReasoning": "Suy luận"
 	},
 	"newProjectDialog": {
 		"title": "Dự án mới",
@@ -319,7 +364,15 @@
 		"openHint": "để mở",
 		"browseFiles": "Duyệt tệp…",
 		"deleteProject": "Xoá dự án",
-		"confirmDelete": "Xoá dự án này? Các bản ghi của bạn vẫn được giữ lại."
+		"confirmDelete": "Xoá dự án này? Các bản ghi của bạn vẫn được giữ lại.",
+		"confirmDeleteProject": "Xóa dự án này?",
+		"alsoTrash": "Đồng thời chuyển các bản ghi của dự án vào Thùng rác ({{size}})",
+		"alsoRecycle": "Đồng thời chuyển các bản ghi của dự án vào Thùng rác ({{size}})",
+		"recordingsKeptFor": "Các bản ghi được {{projects}} sử dụng sẽ được giữ lại.",
+		"recordingsKeptUnreadable": "Không thể đọc một số dự án, vì vậy các bản ghi của dự án này được giữ lại.",
+		"trashFailed": "Không thể chuyển các bản ghi vào Thùng rác. Xóa vĩnh viễn?",
+		"recycleFailed": "Không thể chuyển các bản ghi vào Thùng rác. Xóa vĩnh viễn?",
+		"deletePermanently": "Xóa vĩnh viễn"
 	},
 	"editClipDialog": {
 		"title": "Chỉnh sửa clip",
@@ -330,20 +383,14 @@
 		"duration": "Thời lượng cuối",
 		"reset": "Đặt lại",
 		"apply": "Áp dụng",
+		"rotation": "Xoay",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Lật ngược hình ảnh, ví dụ cho camera gắn ngược",
 		"pickClipTitle": "Chọn clip để chỉnh sửa",
 		"clipLabel": "Clip {{index}}",
 		"volume": "Âm lượng",
 		"mute": "Tắt tiếng"
-	},
-	"insertSourceDialog": {
-		"title": "Chèn nguồn",
-		"subtitle": "Đặt \"{{assetLabel}}\" ở đâu trên dòng thời gian?",
-		"addBefore": "Thêm trước",
-		"addBeforeDesc": "Chèn toàn bộ nguồn trước clip mục tiêu.",
-		"addAfter": "Thêm sau",
-		"addAfterDesc": "Chèn toàn bộ nguồn sau clip mục tiêu.",
-		"split": "Cắt tại đây và chèn",
-		"splitDesc": "Cắt clip mục tiêu tại điểm thả và chèn nguồn vào giữa."
 	},
 	"cropDialog": {
 		"subtitle": "Kéo vùng hoặc các điểm điều khiển để điều chỉnh vùng cắt"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Mức độ suy luận",
 		"apiKeyLabel": "Khóa API",
 		"apiKeyHintStored": "Được lưu trong safeStorage. Để trống để giữ mục hiện có.",
-		"projectEditsLabel": "Chỉnh sửa dự án",
+		"projectEditsLabel": "Chỉnh sửa bởi tác nhân",
 		"projectEditsHint": "Khi tắt, tác nhân phải hỏi trước khi thay đổi dòng thời gian. Mọi chỉnh sửa đều có thể hoàn tác.",
 		"allowAgentEdits": "Cho phép tác nhân chỉnh sửa dự án",
 		"disconnect": "Ngắt kết nối",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "Máy chủ MCP",
-		"description": "Cho phép các ứng dụng khách MCP do bạn tự chạy, như Claude Code hoặc Codex, dùng công cụ chỉnh sửa bằng AI trên dự án đang mở trong trình chỉnh sửa. Chúng đăng nhập bằng tài khoản riêng; OpenScreen không bao giờ thấy các tài khoản đó.",
+		"description": "Cho phép các ứng dụng khách MCP do bạn tự chạy, như Claude Code hoặc Codex, dùng công cụ chỉnh sửa bằng AI trên bất kỳ dự án nào của bạn, không chỉ dự án đang mở trong trình chỉnh sửa. Chúng đăng nhập bằng tài khoản riêng; OpenScreen không bao giờ thấy các tài khoản đó.",
 		"enableLabel": "Máy chủ",
 		"enable": "Bật máy chủ MCP",
-		"editsLabel": "Chỉnh sửa dự án",
-		"allowEdits": "Cho phép ứng dụng khách MCP chỉnh sửa dự án",
-		"editsHint": "Mặc định tắt: ứng dụng khách có thể đọc dự án, và mọi chỉnh sửa chúng thử đều bị từ chối. Khi bật, mỗi chỉnh sửa được lưu ngay khi áp dụng và có thể hoàn tác.",
+		"editsLabel": "Chỉnh sửa qua MCP",
+		"allowEdits": "Cho phép ứng dụng khách MCP chỉnh sửa các dự án của bạn, ghi hình và xuất video",
+		"editsHint": "Tắt theo mặc định: ứng dụng khách có thể đọc các dự án của bạn và mọi thao tác chỉnh sửa, ghi hình hay xuất video đều bị từ chối. Khi bật, mỗi chỉnh sửa được lưu ngay khi đến; chỉnh sửa trên dự án đang mở trong trình chỉnh sửa có thể được hoàn tác tại đó.",
 		"statusRunning": "Đang chạy",
 		"statusOff": "Tắt",
 		"statusError": "Không chạy",

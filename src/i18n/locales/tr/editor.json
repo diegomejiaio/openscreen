@@ -42,6 +42,7 @@
 		"cameraCaptureUnavailable": "Kamera açılamadı. Kamerasız kaydediliyor.",
 		"microphoneDefaulted": "Seçilen mikrofon belirlenemedi. Varsayılan giriş kaydediliyor.",
 		"microphoneUnavailable": "Bu macOS sürümü mikrofonu kaydedemiyor. Mikrofonsuz kaydediliyor.",
+		"restartFailed": "Yeni kayıt başlatılamadı. Önceki kayıt silindi.",
 		"accessibilityAllowAndRetry": "OpenScreen için Erişilebilirlik erişimine izin verin, ardından geri sayımı başlatmak için tekrar kayda basın.",
 		"cursorAccessibilityUnavailable": "Erişilebilirlik erişimi kapalı. Kayıt devam edecek ancak imleç efektleri sınırlı olabilir. Tüm imleç efektlerini kullanmak için Sistem Ayarları'ndan erişimi açın.",
 		"selectSource": "Lütfen kayıt için bir kaynak seçin"
@@ -79,6 +80,7 @@
 		"nothingToCopy": "Özniteliklerini kopyalamak için bir bölge seçin",
 		"nothingToPaste": "Henüz öznitelik kopyalanmadı",
 		"pasteAssetMissing": "Bu ses parçasının dosyası bu projede yok",
+		"pasteEffectOverlap": "Orada zaten başka bir efekt var: aynı anda tek efekt",
 		"kinds": {
 			"zoom": "Yakınlaştırma",
 			"speed": "Hız",
@@ -140,7 +142,10 @@
 			"noScreensFound": "Ekran bulunamadı",
 			"noWindowsFound": "Pencere bulunamadı",
 			"cancel": "İptal"
-		}
+		},
+		"recordingsFolder": "Kayıt klasörü",
+		"resetRecordingsFolder": "Varsayılana sıfırla",
+		"recordingsFolderFailed": "O klasöre geçilemedi"
 	},
 	"mediaStage": {
 		"openProjectFirst": "Önce bir proje açın",
@@ -156,6 +161,7 @@
 		"close": "Kapat",
 		"transcriptReady": "Metin dökümü hazır",
 		"regenerateAs": "Şu dilde yeniden oluştur",
+		"namesAndTerms": "Adlar ve terimler",
 		"auto": "Otomatik",
 		"regenerate": "Yeniden oluştur",
 		"regenerateTip": "Yeniden oluştur: seçilen dilde yeniden metne dök",
@@ -190,6 +196,7 @@
 		"exportFailedGeneric": "Dışa aktarma başarısız oldu.",
 		"writingFile": "Dosya yazılıyor…",
 		"renderingFrames": "Kareler işleniyor",
+		"renderingGif": "GIF dışa aktarılıyor",
 		"framesEta": "{{current}} / {{total}} kare · Kalan süre {{eta}}sn",
 		"preparingEncoder": "Kodlayıcı hazırlanıyor…",
 		"close": "Kapat",
@@ -209,7 +216,12 @@
 		"failedToWriteFile": "Dosya yazılamadı",
 		"qualityUpscaleWarning": "Upscale",
 		"exportedVideoOf": "video şu sürede dışa aktarıldı:",
-		"nothingToExport": "Dışa aktarılacak bir şey yok — zaman çizelgesi boş."
+		"nothingToExport": "Dışa aktarılacak bir şey yok — zaman çizelgesi boş.",
+		"validationFailed": "Dışa aktarılan video doğrulanamadı. Hedef dosya değiştirilmedi. Yeniden dışa aktarmayı deneyin.",
+		"noReadableFrames": "Hiçbir video karesi dışa aktarılmadı. Yeniden dışa aktarmadan önce kliplerde okunabilir video bulunduğunu kontrol edin.",
+		"cameraEnded": "{{clip}} numaralı klip dışa aktarılamıyor: kamera videosu klip başlamadan önce bitiyor. Kamerayı yeniden kaydedin veya dışa aktarmadan önce kamera izini kaldırın.",
+		"cameraUnreadable": "{{clip}} numaralı klip dışa aktarılamıyor: klibin başlangıcında okunabilir kamera karesi yok. Kamerayı yeniden kaydedin veya dışa aktarmadan önce kamera izini kaldırın.",
+		"screenUnreadable": "{{clip}} numaralı klip dışa aktarılamıyor: klibin başlangıcındaki ekran videosu okunamıyor. Yeniden dışa aktarmadan önce kaydı kontrol edin veya klibi ayarlayın."
 	},
 	"inspector": {
 		"resetFocusPoint": "Odak noktasını sıfırla",
@@ -223,7 +235,19 @@
 		"cropDescription": "Kaydı yeniden çerçeveleyin — bir en boy oranı seçin ve saklamak istediğiniz bölgeye yakınlaşın.",
 		"openCrop": "Kırpmayı aç…",
 		"deleteRegion": "Bölgeyi sil",
-		"freehandRendersAsBox": "Dışa aktarmada serbest çizim, sınırlayıcı dikdörtgeniyle kapatılır — eksik değil, fazla kapatır."
+		"freehandRendersAsBox": "Dışa aktarmada serbest çizim, sınırlayıcı dikdörtgeniyle kapatılır — eksik değil, fazla kapatır.",
+		"effectError": "Bu bilgisayarda derlenmiyor",
+		"effectTarget": "Uygulandığı yer",
+		"effectTargetImage": "Görüntü",
+		"effectTargetText": "Metinler",
+		"effectTargetBoth": "İkisi de",
+		"effectCost": "Maliyet",
+		"effectTierLight": "Hafif",
+		"effectTierMedium": "Orta",
+		"effectTierHeavy": "Ağır",
+		"effectTierVeryHeavy": "Çok ağır",
+		"effectCode": "Kod",
+		"copyEffectCode": "Kodu kopyala"
 	},
 	"chat": {
 		"changeProvider": "Sağlayıcıyı değiştir",
@@ -268,7 +292,7 @@
 			"subtitle": "Sohbet, videonuzu bir dil modeliyle konuşarak düzenler. Güvendiğiniz sağlayıcıyı seçin ve başlamak için bir API anahtarı bağlayın.",
 			"feature1": "Sessizlikleri keser, duraklamaları sıkılaştırır, dolgu kelimeleri kaldırır",
 			"feature2": "Altyazı ekler, kameraya yakınlaştırır, başlık üretir",
-			"feature3": "Bir bölümü yeniden yazar, ifadeyi değiştirir veya klibi isteğe göre böler",
+			"feature3": "Bir bölümü yeniden yazar, ifadeyi değiştirir veya klipleri isteğe göre yeniden sıralar",
 			"cta": "Sağlayıcı kur",
 			"disclaimer": "Videonuzun transkripsiyonu seçtiğiniz sağlayıcıya gönderilecek. Bir sağlayıcı bağlamadan hiçbir şey paylaşılmaz."
 		},
@@ -295,7 +319,28 @@
 			"subtitle": "Oturum değiştir veya oluştur",
 			"empty": "Henüz konuşma yok.",
 			"msgsCount": "{{count}} mesaj · {{date}}"
-		}
+		},
+		"stop": "Durdur",
+		"stopping": "Durduruluyor…",
+		"stopped": "Bu turu durdurdunuz. Uygulanmış düzenlemeler korundu.",
+		"stopFailed": "Ajan turu durdurulamadı.",
+		"usageComplete": "{{tokens}} token",
+		"usagePartial": "Bilinen {{tokens}} token · eksik",
+		"usageUnavailable": "Token kullanımı mevcut değil",
+		"usageCoverage": "{{calls}} model çağrısından {{counted}} tanesi sayıldı",
+		"usageInput": "Girdi: {{tokens}}",
+		"usageOutput": "Çıktı: {{tokens}}",
+		"usageCachedInput": "Bildirilen önbellek girdisi: {{tokens}}",
+		"usageCacheCreation": "Bildirilen önbellek oluşturma girdisi: {{tokens}}",
+		"usageReasoning": "Bildirilen akıl yürütme çıktısı: {{tokens}}",
+		"executionSteps": "Yürütme adımları",
+		"stepStatus": {
+			"running": "Çalışıyor",
+			"succeeded": "Başarılı",
+			"failed": "Başarısız",
+			"stopped": "Durduruldu"
+		},
+		"stepReasoning": "Akıl yürütme"
 	},
 	"newProjectDialog": {
 		"title": "Yeni proje",
@@ -319,7 +364,15 @@
 		"openHint": "açmak için",
 		"browseFiles": "Dosyalara göz at…",
 		"deleteProject": "Projeyi sil",
-		"confirmDelete": "Bu proje silinsin mi? Kayıtlarınız korunur."
+		"confirmDelete": "Bu proje silinsin mi? Kayıtlarınız korunur.",
+		"confirmDeleteProject": "Bu proje silinsin mi?",
+		"alsoTrash": "Kayıtlarını da Çöp Sepeti'ne taşı ({{size}})",
+		"alsoRecycle": "Kayıtlarını da Geri Dönüşüm Kutusu'na taşı ({{size}})",
+		"recordingsKeptFor": "{{projects}} tarafından kullanılan kayıtlar korunur.",
+		"recordingsKeptUnreadable": "Bazı projeler okunamadı, bu yüzden bu projenin kayıtları saklanıyor.",
+		"trashFailed": "Kayıtlar Çöp Sepeti'ne taşınamadı. Kalıcı olarak silinsin mi?",
+		"recycleFailed": "Kayıtlar Geri Dönüşüm Kutusu'na taşınamadı. Kalıcı olarak silinsin mi?",
+		"deletePermanently": "Kalıcı olarak sil"
 	},
 	"editClipDialog": {
 		"title": "Klibi düzenle",
@@ -330,20 +383,14 @@
 		"duration": "Son süre",
 		"reset": "Sıfırla",
 		"apply": "Uygula",
+		"rotation": "Döndürme",
+		"rotationUpright": "0°",
+		"rotationTurned": "180°",
+		"rotationTip": "Görüntüyü baş aşağı çevir, ör. ters monte edilmiş bir kamera için",
 		"pickClipTitle": "Düzenlenecek klibi seçin",
 		"clipLabel": "Klip {{index}}",
 		"volume": "Ses düzeyi",
 		"mute": "Sessiz"
-	},
-	"insertSourceDialog": {
-		"title": "Kaynağı ekle",
-		"subtitle": "\"{{assetLabel}}\" zaman çizelgesinde nereye yerleştirilsin?",
-		"addBefore": "Önce ekle",
-		"addBeforeDesc": "Kaynağın tamamını hedef klibin önüne ekler.",
-		"addAfter": "Sonra ekle",
-		"addAfterDesc": "Kaynağın tamamını hedef klibin arkasına ekler.",
-		"split": "Burada böl ve ekle",
-		"splitDesc": "Hedef klibi bırakma noktasında böler ve kaynağı arasına ekler."
 	},
 	"cropDialog": {
 		"subtitle": "Kırpma alanını ayarlamak için bölgeyi veya tutamaçlarını sürükleyin"
@@ -399,7 +446,7 @@
 		"reasoningEffortLabel": "Akıl yürütme düzeyi",
 		"apiKeyLabel": "API anahtarı",
 		"apiKeyHintStored": "safeStorage'da saklanıyor. Mevcut kaydı korumak için boş bırakın.",
-		"projectEditsLabel": "Proje düzenlemeleri",
+		"projectEditsLabel": "Aracı düzenlemeleri",
 		"projectEditsHint": "Kapalıyken, aracı zaman çizelgesini değiştirmeden önce izin ister. Düzenlemeler her zaman geri alınabilir.",
 		"allowAgentEdits": "Aracının projeyi düzenlemesine izin ver",
 		"disconnect": "Bağlantıyı kes",
@@ -409,12 +456,12 @@
 	},
 	"mcpServer": {
 		"title": "MCP sunucusu",
-		"description": "Claude Code veya Codex gibi kendi çalıştırdığınız MCP istemcilerinin, düzenleyicide açık olan projede yapay zekâ düzenleme araçlarını kullanmasına izin verin. Kendi hesaplarıyla oturum açarlar; OpenScreen bunları hiçbir zaman görmez.",
+		"description": "Claude Code veya Codex gibi kendi çalıştırdığınız MCP istemcilerinin, yalnızca düzenleyicide açık olan projede değil, projelerinizin herhangi birinde yapay zekâ düzenleme araçlarını kullanmasına izin verin. Kendi hesaplarıyla oturum açarlar; OpenScreen bunları hiçbir zaman görmez.",
 		"enableLabel": "Sunucu",
 		"enable": "MCP sunucusunu etkinleştir",
-		"editsLabel": "Proje düzenlemeleri",
-		"allowEdits": "MCP istemcilerinin projeyi düzenlemesine izin ver",
-		"editsHint": "Varsayılan olarak kapalı: istemciler projeyi okuyabilir, denedikleri her düzenleme reddedilir. Açıkken her düzenleme uygulandığı anda kaydedilir ve geri alınabilir.",
+		"editsLabel": "MCP düzenlemeleri",
+		"allowEdits": "MCP istemcilerinin projelerinizi düzenlemesine, kayıt yapmasına ve dışa aktarmasına izin ver",
+		"editsHint": "Varsayılan olarak kapalı: istemciler projelerinizi okuyabilir ve denedikleri her düzenleme, kayıt veya dışa aktarma reddedilir. Açıkken her düzenleme geldiği anda kaydedilir; düzenleyicide açık olan projedeki bir düzenleme orada geri alınabilir.",
 		"statusRunning": "Çalışıyor",
 		"statusOff": "Kapalı",
 		"statusError": "Çalışmıyor",

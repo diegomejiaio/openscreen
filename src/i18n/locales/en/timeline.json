@@ -7,7 +7,7 @@
 		"addTrim": "Add a trim: removes a section of the video at the current time",
 		"addAnnotation": "Add text, an arrow, an image or a blur at the current time",
 		"addSpeed": "Add a speed change at the current time",
-		"addCameraFullscreen": "Add Full Camera: shows the camera full screen at the current time"
+		"addCameraFullscreen": "Change layout here"
 	},
 	"hints": {
 		"pressZoom": "Press {{key}} to add zoom",
@@ -32,6 +32,15 @@
 		"emptyText": "Empty text",
 		"cameraFullscreen": "Full Camera",
 		"cameraFullscreenItem": "Full Camera {{index}}"
+	},
+	"trails": {
+		"zoomIn": "Zoom-in: the view moves in until the zoom starts",
+		"zoomOut": "Zoom-out: the view moves back out after the zoom ends",
+		"zoomInCut": "A trim removes {{seconds}} s of the zoom-in. The export jumps at the cut.",
+		"zoomOutCut": "A trim removes {{seconds}} s of the zoom-out. The export jumps at the cut.",
+		"zoomInJunction": "A clip junction removes {{seconds}} s of the zoom-in. The export jumps at the junction.",
+		"zoomOutJunction": "A clip junction removes {{seconds}} s of the zoom-out. The export jumps at the junction.",
+		"pan": "Pan: the view moves straight to the next zoom"
 	},
 	"emptyState": {
 		"noVideo": "No video loaded",
@@ -98,10 +107,34 @@
 		"importFileHint": "Bring in music or an audio file",
 		"recording": "Recording",
 		"recordingHint": "Narrate along with the video — it plays while you record",
+		"pause": "Pause",
+		"resume": "Resume",
+		"paused": "Paused",
+		"pausedHint": "Recording and video are paused. Resume to continue.",
 		"stop": "Stop",
 		"micDenied": "Microphone access was denied",
 		"recordingUnavailable": "Recording is not available here",
+		"emptyRecording": "No audio was recorded. Check your microphone in Device settings and try again.",
 		"saveFailed": "Could not save the recording",
 		"importFailed": "Could not import the audio file"
+	},
+	"tracks": {
+		"annotation": "Annotation layer {{index}}",
+		"dragHint": "Drag left or right to move in time. Drag up or down to change layer; higher layers appear on top."
+	},
+	"layouts": {
+		"title": "Layouts",
+		"changeHere": "Change layout here",
+		"wholeVideo": "Entire video",
+		"sharedSettings": "Webcam settings · entire video",
+		"fromUntil": "From {{start}} to {{end}}",
+		"noCamera": "No webcam on this footage; screen only is shown.",
+		"removeChange": "Remove this change",
+		"moveBoundary": "Move the change at {{time}}",
+		"picture-in-picture": "Picture in picture",
+		"dual-frame": "Side by side",
+		"vertical-stack": "Top / bottom",
+		"camera-only": "Camera only",
+		"no-webcam": "Screen only"
 	}
 }

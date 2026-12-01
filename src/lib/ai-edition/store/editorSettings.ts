@@ -116,6 +116,7 @@ export interface EditorSettingsSnapshot {
 	webcamMirrored: boolean;
 	webcamReactiveZoom: boolean;
 	webcamSizePreset: WebcamSizePreset;
+	webcamShadowIntensity: number;
 	/** Where the picture-in-picture camera sits, at a constant distance from the border. */
 	webcamAnchor: WebcamAnchor;
 	webcamCropRegion: CropRegion;
@@ -123,6 +124,8 @@ export interface EditorSettingsSnapshot {
 	 *  Authoritative: `webcamCropRegion.x/y` are rebuilt from it on read. */
 	webcamCropPan: CropPan;
 	audioGainDb: number;
+	/** The recording's own sound is left out of the preview and the export; added tracks play. */
+	recordingMuted: boolean;
 	webcamBackgroundMode: WebcamBackgroundMode;
 	webcamWallpaper: string;
 	webcamBlurIntensity: number;
@@ -144,6 +147,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettingsSnapshot = {
 	webcamCropRegion: DEFAULT_CROP_REGION,
 	webcamCropPan: DEFAULT_CROP_PAN,
 	audioGainDb: 0,
+	recordingMuted: false,
 	formatFollowCursor: null,
 };
 
@@ -170,12 +174,14 @@ interface LegacyShape {
 	webcamMirrored?: boolean;
 	webcamReactiveZoom?: boolean;
 	webcamSizePreset?: WebcamSizePreset;
+	webcamShadowIntensity?: number;
 	webcamAnchor?: WebcamAnchor;
 	/** Written by builds that let the camera be dragged anywhere; read as the nearest anchor. */
 	webcamPosition?: WebcamPosition | null;
 	webcamCropRegion?: CropRegion;
 	webcamCropPan?: CropPan;
 	audioGainDb?: number;
+	recordingMuted?: boolean;
 	webcamBackgroundMode?: WebcamBackgroundMode;
 	webcamWallpaper?: string;
 	webcamBlurIntensity?: number;
@@ -189,6 +195,8 @@ interface LegacyShape {
 	/** Written by builds with one "always use the arrow" switch; read as every kind. */
 	cursorAlwaysArrow?: boolean;
 	cursorClickImpact?: boolean;
+	cursorClickSound?: boolean;
+	cursorClickSoundGainDb?: number;
 	cursorShow?: boolean;
 	cursorAutoHide?: boolean;
 	cursorTheme?: string;
@@ -238,6 +246,12 @@ export function getEditorSettings(doc: AxcutDocument | null | undefined): Editor
 			defaults.cursor.asArrow,
 		),
 		clickImpact: bool(legacy?.cursorClickImpact, DEFAULT_EDITOR_SETTINGS.cursor.clickImpact),
+		clickSound: bool(legacy?.cursorClickSound, DEFAULT_EDITOR_SETTINGS.cursor.clickSound),
+		clickSoundGainDb: readBounded(
+			legacy?.cursorClickSoundGainDb,
+			"cursorClickSoundGainDb",
+			defaults.cursor.clickSoundGainDb,
+		),
 		autoHide: bool(legacy?.cursorAutoHide, DEFAULT_EDITOR_SETTINGS.cursorAutoHide),
 	};
 
@@ -292,6 +306,11 @@ export function getEditorSettings(doc: AxcutDocument | null | undefined): Editor
 		webcamMaskShape: webcamMask.shape,
 		webcamRoundness: webcamMask.roundness,
 		webcamMirrored: bool(legacy?.webcamMirrored, DEFAULT_EDITOR_SETTINGS.webcamMirrored),
+		webcamShadowIntensity: readBounded(
+			legacy?.webcamShadowIntensity,
+			"webcamShadowIntensity",
+			defaults.webcamShadowIntensity,
+		),
 		webcamReactiveZoom: bool(
 			legacy?.webcamReactiveZoom,
 			DEFAULT_EDITOR_SETTINGS.webcamReactiveZoom,
@@ -311,6 +330,7 @@ export function getEditorSettings(doc: AxcutDocument | null | undefined): Editor
 			AUDIO_GAIN_DB_LIMIT,
 			Math.max(-AUDIO_GAIN_DB_LIMIT, num(legacy?.audioGainDb, 0)),
 		),
+		recordingMuted: bool(legacy?.recordingMuted, DEFAULT_EDITOR_SETTINGS.recordingMuted),
 		webcamBackgroundMode: isWebcamBackgroundMode(legacy?.webcamBackgroundMode)
 			? legacy.webcamBackgroundMode
 			: DEFAULT_EDITOR_SETTINGS.webcamBackgroundMode,
@@ -352,10 +372,12 @@ export interface EditorSettingsPatch {
 	webcamMirrored?: boolean;
 	webcamReactiveZoom?: boolean;
 	webcamSizePreset?: WebcamSizePreset;
+	webcamShadowIntensity?: number;
 	webcamAnchor?: WebcamAnchor;
 	webcamCropRegion?: CropRegion;
 	webcamCropPan?: CropPan;
 	audioGainDb?: number;
+	recordingMuted?: boolean;
 	webcamBackgroundMode?: WebcamBackgroundMode;
 	webcamWallpaper?: string;
 	webcamBlurIntensity?: number;
@@ -391,6 +413,8 @@ function nextLegacy(current: LegacyShape | null, patch: EditorSettingsPatch): Le
 			delete next.cursorAlwaysArrow;
 		}
 		if (c.clickImpact !== undefined) next.cursorClickImpact = c.clickImpact;
+		if (c.clickSound !== undefined) next.cursorClickSound = c.clickSound;
+		if (c.clickSoundGainDb !== undefined) next.cursorClickSoundGainDb = c.clickSoundGainDb;
 		if (c.theme !== undefined) next.cursorTheme = c.theme;
 		if (c.show !== undefined) next.cursorShow = c.show;
 		if (c.autoHide !== undefined) next.cursorAutoHide = c.autoHide;
@@ -418,7 +442,7 @@ const MIN_CROP_SIZE = 0.01;
  * full-frame crop has no room to sit in, so it reports centred — the one case where the
  * answer is arbitrary, and the one case where nothing depends on it.
  */
-function panOfCropRegion(crop: CropRegion): CropPan {
+export function panOfCropRegion(crop: CropRegion): CropPan {
 	// Guarded at 1 and not at some epsilon below it: the zoom slider is integer percent, so
 	// the smallest window short of full frame is 100/101 and leaves ~0.0099 of room — a
 	// perfectly ordinary divisor that a wider guard would throw away as if it were centred.

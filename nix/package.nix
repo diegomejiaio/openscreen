@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   buildNpmPackage,
   nodejs_22,
   electron,
@@ -7,6 +8,9 @@
   compositor-view,
   pipewire-helper,
   whisper-stt,
+  mesa,
+  intel-media-driver ? null,
+  intel-vaapi-driver ? null,
   makeWrapper,
   makeDesktopItem,
   copyDesktopItems,
@@ -21,14 +25,29 @@ let
   # fault, not a packaging shortcut"; the same standard applies here. The only
   # invocation is a decode to raw PCM, so dropping GPL costs nothing.
   ffmpegLgpl = ffmpeg-headless.override { withGPL = false; };
+
+  # VA-API driver search path for hardware video acceleration (Intel, AMD, NVIDIA).
+  # Nix provides drivers in isolated store paths, while NixOS provides them at
+  # /run/opengl-driver/lib/dri and non-NixOS distributions provide them in /usr/lib/dri.
+  # Bundling mesa and Intel drivers (on x86) guarantees VA-API works out-of-the-box.
+  vaDriversPath = lib.makeSearchPath "lib/dri" (
+    [ mesa ]
+    ++ lib.optionals stdenv.hostPlatform.isx86_64 (
+      lib.filter (d: d != null) [
+        intel-media-driver
+        intel-vaapi-driver
+      ]
+    )
+  );
 in
 buildNpmPackage {
   nodejs = nodejs_22;
   pname = "openscreen";
   # Read, not restated. A hand-copied version is one more thing to remember at
   # release time and it had already drifted two minors behind the app it names.
-  # (`npmDepsHash` below still has to be updated by hand — that is Nix, not a
-  # choice — but it fails loudly, where a stale version number never does.)
+  # (`npmDepsHash` below still has to follow the lockfile — that is Nix, not a
+  # choice — but it fails loudly, where a stale version number never does.
+  # nix-check.yml prints it for a lockfile PR; releases refresh it themselves.)
   version = (lib.importJSON ../package.json).version;
 
   src =
@@ -51,7 +70,7 @@ buildNpmPackage {
       );
     };
 
-  npmDepsHash = "sha256-eHw6Xd10cTk109fYP4CtiHiF9QypJv+cK6J7pHo9Ei8=";
+  npmDepsHash = "sha256-L6RPEDQYgKA170MYUETAP7GyGVsKkw6638p7RhtA0W0=";
 
   env.ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
 
@@ -85,14 +104,12 @@ buildNpmPackage {
     npm prune --omit=dev --no-save
     cp -r node_modules "$out/lib/openscreen/"
 
-    # Asset resolution: when app.isPackaged is false, the main process resolves
-    # assets at <appPath>/public/. Place wallpapers at that root to match the
-    # packaged layout (electron-builder extraResources -> resources/wallpapers).
-    mkdir -p "$out/lib/openscreen/public"
-    cp -r public/wallpapers "$out/lib/openscreen/public/wallpapers"
-    # Same for the caption/annotation fonts: the renderer's picker loads them from
-    # there. The compositor itself finds the copy Vite put in dist/fonts.
-    cp -r public/fonts "$out/lib/openscreen/public/fonts"
+    # Asset resolution: run as `electron <dir>`, the app resolves the renderer's
+    # assets (wallpapers, cursors, fonts) at <appPath>/public/ (ASSET_BASE_DIR in
+    # electron/windows.ts). Vite already copied all of public/ into dist/, so point
+    # public/ at it rather than copying trees one by one: a hand-kept list missed
+    # cursors (#1085). The compositor reads the same files through dist/.
+    ln -s dist "$out/lib/openscreen/public"
 
     # Wrap system electron with the app directory.
     #
@@ -120,6 +137,7 @@ buildNpmPackage {
     makeWrapper "${electron}/bin/electron" "$out/bin/openscreen" \
       --add-flags "$out/lib/openscreen" \
       --set ELECTRON_IS_DEV 0 \
+      --suffix LIBVA_DRIVERS_PATH : "/run/opengl-driver/lib/dri:${vaDriversPath}:/usr/lib/dri:/usr/lib64/dri:/usr/lib/x86_64-linux-gnu/dri" \
       --set OPENSCREEN_FFMPEG_PATH "${ffmpegLgpl}/bin/ffmpeg" \
       --set OPENSCREEN_COMPOSITOR_VIEW_NODE "${compositor-view}/lib/compositor_view.node" \
       --set OPENSCREEN_LINUX_CURSOR_HELPER_EXE "${lib.getExe pipewire-helper}" \

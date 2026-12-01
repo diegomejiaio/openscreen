@@ -155,11 +155,27 @@ extern "C" {
     ) -> i32;
     #[cfg(test)]
     fn osc_pw_dmabuf_map_lifecycle_valid() -> i32;
+    #[cfg(test)]
+    fn osc_pw_keep_common_modifiers(out: *mut u64, n: i32, mods: *const u64, m: i32) -> i32;
+    #[cfg(test)]
+    fn osc_egl_dmabuf_attribs(
+        width: i32,
+        height: i32,
+        fourcc: u32,
+        modifier: u64,
+        n_planes: i32,
+        fds: *const i32,
+        offsets: *const i32,
+        strides: *const i32,
+        out: *mut i32,
+        out_len: i32,
+    ) -> i32;
     fn osc_pw_start(
         fd: i32,
         node_id: u32,
         want_video: i32,
         prefer_dmabuf: i32,
+        shm_only: i32,
         callbacks: *const RawCallbacks,
         err: *mut c_char,
         err_len: usize,
@@ -238,9 +254,6 @@ pub struct Frame {
     pub width: i32,
     pub height: i32,
     pub video_format: u32,
-    /// Compositor monotonic clock in nanoseconds, or -1 when the buffer carried
-    /// no SPA_META_Header.
-    pub pts_ns: i64,
     /// The sub-rectangle of `pixels` holding content, from SPA_META_VideoCrop.
     /// Defaults to the whole frame, so it is always safe to read.
     pub crop: CropRect,
@@ -332,7 +345,6 @@ pub struct CropRect {
 #[derive(Debug, Default)]
 pub struct FrameMailbox {
     inner: std::sync::Mutex<Mailbox>,
-    received: std::sync::atomic::AtomicU64,
     dropped: std::sync::atomic::AtomicU64,
     /// PipeWire buffers held for a dmabuf import, to be re-queued once their
     /// `DmabufDesc` drops (import done, or frame superseded). Drained by the main
@@ -381,7 +393,6 @@ impl FrameMailbox {
             width: meta.width,
             height: meta.height,
             video_format: meta.video_format,
-            pts_ns: meta.pts_ns,
             crop: CropRect {
                 x: meta.crop_x,
                 y: meta.crop_y,
@@ -391,7 +402,6 @@ impl FrameMailbox {
             has_crop: meta.has_crop != 0,
             dmabuf: None,
         });
-        self.received.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Stores a tiled dmabuf frame — the descriptor only, no pixel copy. Same
@@ -417,7 +427,6 @@ impl FrameMailbox {
             width: meta.width,
             height: meta.height,
             video_format: meta.video_format,
-            pts_ns: meta.pts_ns,
             crop: CropRect {
                 x: meta.crop_x,
                 y: meta.crop_y,
@@ -427,7 +436,6 @@ impl FrameMailbox {
             has_crop: meta.has_crop != 0,
             dmabuf: Some(desc),
         });
-        self.received.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Takes the pending frame, if any. Returns `None` when the consumer was
@@ -458,11 +466,6 @@ impl FrameMailbox {
             Ok(mut queue) => std::mem::take(&mut *queue),
             Err(_) => Vec::new(),
         }
-    }
-
-    /// Frames the compositor delivered.
-    pub fn received(&self) -> u64 {
-        self.received.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Frames overwritten before the encoder could take them.
@@ -1013,6 +1016,9 @@ impl Session {
         // Offer dmabuf before shm for a whole-monitor GPU import (issue #507).
         // Only honoured for a video session; ignored for cursor-only.
         prefer_dmabuf: bool,
+        // Offer the shm format alone: the retry after a failed buffer
+        // allocation (issue #1445). Overrides `prefer_dmabuf`.
+        shared_memory_only: bool,
     ) -> Result<Self, String> {
         let want_video = i32::from(frames.is_some());
         let prefer_dmabuf = i32::from(want_video != 0 && prefer_dmabuf);
@@ -1037,6 +1043,7 @@ impl Session {
                 node_id,
                 want_video,
                 prefer_dmabuf,
+                i32::from(shared_memory_only),
                 &callbacks,
                 err.as_mut_ptr(),
                 ERR_LEN,
@@ -1406,6 +1413,56 @@ mod tests {
         );
     }
 
+    /// The EGL import (issue #1503) describes the dmabuf to eglCreateImageKHR as an
+    /// attribute list of Khronos constants. A wrong constant fails only on the
+    /// GPU, which CI does not have, so the list is pinned here against the values
+    /// in the registry's eglext.h.
+    #[test]
+    fn egl_dmabuf_attribs_describe_each_plane_and_its_modifier() {
+        let call = |modifier: u64, n_planes: i32| {
+            let fds = [10, 11, 12, 13];
+            let offsets = [0, 100, 200, 300];
+            let strides = [7680, 64, 64, 64];
+            let mut out = [0i32; 64];
+            // SAFETY: every array outlives the call and `out_len` is its length.
+            let n = unsafe {
+                osc_egl_dmabuf_attribs(
+                    1920,
+                    1080,
+                    0x3432_5258,
+                    modifier,
+                    n_planes,
+                    fds.as_ptr(),
+                    offsets.as_ptr(),
+                    strides.as_ptr(),
+                    out.as_mut_ptr(),
+                    out.len() as i32,
+                )
+            };
+            out[..n as usize].to_vec()
+        };
+
+        let modifier = 0x0300_0000_0060_6014u64;
+        assert_eq!(
+            call(modifier, 2),
+            vec![
+                0x3057, 1920, 0x3056, 1080, 0x3271, 0x3432_5258, // size, fourcc
+                0x3272, 10, 0x3273, 0, 0x3274, 7680, 0x3443, 0x0060_6014, 0x3444, 0x0300_0000,
+                0x3275, 11, 0x3276, 100, 0x3277, 64, 0x3445, 0x0060_6014, 0x3446, 0x0300_0000,
+                0x3038,
+            ]
+        );
+        // Plane 3 lives in the _modifiers extension's range, not after plane 2.
+        assert_eq!(&call(modifier, 4)[36..42], &[0x3440, 13, 0x3441, 300, 0x3442, 64]);
+        // INVALID is an implicit layout: no modifier attributes at all.
+        assert_eq!(
+            call(DRM_FORMAT_MOD_INVALID as u64, 1),
+            vec![0x3057, 1920, 0x3056, 1080, 0x3271, 0x3432_5258, 0x3272, 10, 0x3273, 0, 0x3274, 7680, 0x3038]
+        );
+        assert!(call(modifier, 0).is_empty());
+        assert!(call(modifier, 5).is_empty());
+    }
+
     #[test]
     fn a_healthy_dmabuf_frame_is_accepted() {
         assert_eq!(Bounds::dmabuf_1080p().reason(), "none");
@@ -1453,6 +1510,26 @@ mod tests {
             dmabuf_mapped_len(allocation_len, allocation_len as u32 + 4096),
             None
         );
+    }
+
+    /// The EGL offer keeps only the modifiers every format imports (#1503).
+    #[test]
+    fn common_modifiers_keep_the_first_lists_order() {
+        let keep = |mut out: Vec<u64>, mods: &[u64]| {
+            // SAFETY: both slices outlive the call and their lengths are passed.
+            let n = unsafe {
+                osc_pw_keep_common_modifiers(
+                    out.as_mut_ptr(),
+                    out.len() as i32,
+                    mods.as_ptr(),
+                    mods.len() as i32,
+                )
+            };
+            out.truncate(n as usize);
+            out
+        };
+        assert_eq!(keep(vec![5, 0, 9, 7], &[7, 0, 5]), vec![5, 0, 7]);
+        assert_eq!(keep(vec![5, 0], &[]), Vec::<u64>::new());
     }
 
     #[test]
@@ -1691,6 +1768,7 @@ mod tests {
             // and about which metadata survives, neither of which needs pixels.
             None,
             // Cursor-only, so dmabuf preference is irrelevant.
+            false,
             false,
         )
         .expect("stream must connect");
